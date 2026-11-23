@@ -293,7 +293,7 @@ button.model:hover:not(:disabled){border-color:var(--line-3);transform:translate
 .side-foot .gpu-chip{margin:0;min-width:0;padding:4px 9px;font-size:.68rem}
 .chats-toggle{display:none;position:absolute;top:10px;left:12px;z-index:5}
 .welcome{padding:22vh 0 20px;text-align:center}
-.hello{font:600 clamp(1.5rem,3.4vw,2.1rem) var(--display);letter-spacing:-.02em}
+.welcome .hello{font:600 clamp(1.5rem,3.4vw,2.1rem) var(--display);letter-spacing:-.02em;margin:0}
 .first-run{margin-top:10px;color:var(--muted);font-size:.9rem}
 .welcome .notice{text-align:left;margin-top:24px}
 .ready{padding:22vh 0 10px;text-align:center}
