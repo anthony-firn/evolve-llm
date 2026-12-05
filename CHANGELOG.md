@@ -6,9 +6,10 @@
 
 The embedded browser engine now has one identity. The HTTP `User-Agent` header and
 `navigator.userAgent` are `Mozilla/5.0 (X11; Linux x86_64) EvolveBrowser/<version>`,
-`navigator.vendor` is empty, and `navigator.userAgentData` lists one brand, `EvolveBrowser`.
-Previously the default user-agent also carried Chrome and Safari product tokens and
-`navigator.vendor` was `Google Inc.`.
+`navigator.vendor` is empty, `navigator.userAgentData` lists one brand, `EvolveBrowser`, and
+`navigator.webdriver` is `true` because an agent can drive any page. Previously the default
+user-agent also carried Chrome and Safari product tokens, `navigator.vendor` was `Google Inc.`
+and `navigator.webdriver` was `false`.
 
 Removed, because the engine identifies itself honestly and needs no alternatives:
 

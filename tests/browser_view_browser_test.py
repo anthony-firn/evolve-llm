@@ -165,6 +165,7 @@ def check(runtime):
             assert ua.startswith('Mozilla/5.0 (X11; Linux x86_64) EvolveBrowser/'), ua
             assert not any(other in ua for other in ('Chrome', 'Firefox', 'Safari', 'Gecko')), ua
             assert client_call(page, "b.evaluate('navigator.vendor')") == '\"\"'
+            assert client_call(page, "b.evaluate('navigator.webdriver')") == 'true'
             assert page.locator('.browser-canvas').count() == 1
             page.set_viewport_size({'width': 390, 'height': 850})
             page.locator('.browser-relay').click()

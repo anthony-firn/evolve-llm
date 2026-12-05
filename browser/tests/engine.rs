@@ -25,6 +25,8 @@ fn identifies_itself_as_evolve_browser_and_names_no_other_browser() {
     assert_eq!(t.eval("'Mozilla/' + navigator.appVersion === navigator.userAgent"), "true");
     assert_eq!(t.eval("navigator.vendor"), "\"\"");
     assert_eq!(t.eval("navigator.userAgentData.brands.map(b => b.brand).join()"), "\"EvolveBrowser\"");
+    // An agent can drive any page, so pages are always told so.
+    assert_eq!(t.eval("navigator.webdriver"), "true");
 }
 
 #[test]

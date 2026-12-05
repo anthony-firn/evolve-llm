@@ -1669,7 +1669,7 @@
   const navigator = {
     userAgent: UA, appVersion: identity.appVersion, appName: 'Netscape', appCodeName: 'Mozilla', product: 'Gecko', productSub: '20030107', vendor: '', vendorSub: '',
     platform: 'Linux x86_64', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, doNotTrack: null, hardwareConcurrency: 4, deviceMemory: 8, maxTouchPoints: 0,
-    webdriver: false, pdfViewerEnabled: false, plugins: Object.assign([], { item() { return null; }, namedItem() { return null; }, refresh() {} }), mimeTypes: Object.assign([], { item() { return null; }, namedItem() { return null; } }),
+    webdriver: true, pdfViewerEnabled: false, plugins: Object.assign([], { item() { return null; }, namedItem() { return null; }, refresh() {} }), mimeTypes: Object.assign([], { item() { return null; }, namedItem() { return null; } }),
     javaEnabled: () => false, sendBeacon(url, data) { const h = new Headers(); const b = bodyToHost(data == null ? null : data, h); const l = []; h.forEach((v, k) => l.push([k, v])); H.fetch(fetchSeq++, 'POST', new URL(String(url), document.baseURI).href, l, b, 'include', 'follow'); return true; },
     vibrate: () => false, share: () => Promise.reject(new DOMException('Share is not supported', 'NotAllowedError')), canShare: () => false,
     clipboard: { writeText: (t) => { H.dialog('clipboard', String(t)); return Promise.resolve(); }, readText: () => Promise.reject(new DOMException('Clipboard read is not allowed', 'NotAllowedError')), write: () => Promise.resolve(), read: () => Promise.resolve([]) },

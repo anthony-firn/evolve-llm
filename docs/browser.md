@@ -222,6 +222,18 @@ token, `navigator.vendor` is empty, and `navigator.userAgentData` lists one bran
 `EvolveBrowser`. There is no setting to change this, and the engine does not impersonate another
 browser even where a site would then serve a fuller page (see [Limits](#limits)).
 
+Other new engines add another browser's token for compatibility: as of December 2026
+[Ladybird](https://github.com/LadybirdBrowser/ladybird/blob/8df0e61b479f5810d26fcb61f36eb08ad4debd3e/Libraries/LibWebCommon/Loader/UserAgent.h#L65-L88)
+appends a Chrome/Safari token and reports Google as the vendor, and
+[Servo](https://github.com/servo/servo/blob/881701241e8c35bb771c5a8ecd7954aef11a47e5/components/config/prefs.rs#L723-L755)
+appends a Firefox token. The HTML standard's [`navigator.appVersion`](https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-appversion)
+expects the `Mozilla/5.0 (` prefix, and its [`navigator.vendor`](https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-vendor)
+allows only `""`, Apple's or Google's name, so the engine uses `""`.
+
+`navigator.webdriver` is `true` on every page. The engine is built to be driven by an agent,
+and the agent and the person share the same page, so it does not try to tell which of them is
+acting at a given moment.
+
 TLS is rustls with the Mozilla root store (`webpki-roots`), TLS 1.2/1.3, and certificate and
 hostname verification always on; an in-memory handshake test checks that an untrusted
 certificate is rejected. Only HTTP/1.1 is implemented, so `h2` is not advertised.
