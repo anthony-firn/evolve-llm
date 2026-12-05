@@ -101,7 +101,7 @@ pub fn install(ctx: &mut Context) -> JsResult<()> {
 // ---- argument helpers ----
 
 fn identity(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    Ok(js_str(&with_host(|_, s| s.identity.navigator_json()).unwrap_or_default()))
+    Ok(js_str(&crate::identity::navigator_json()))
 }
 
 fn arg_num(args: &[JsValue], i: usize) -> f64 {

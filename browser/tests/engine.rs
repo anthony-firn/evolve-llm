@@ -8,26 +8,25 @@ fn h() -> Harness {
 }
 
 #[test]
-fn identities_are_selected_before_navigation_and_survive_later_navigations() {
-    use evolve_browser::identity::Identity;
-    for profile in ["legacy", "firefox-esr", "firefox", "chrome", "evolve"] {
-        let mut t = h();
-        t.engine.set_identity(profile).unwrap();
-        t.site.add("https://a.test/", "text/html", "<script>window.initialUA = navigator.userAgent</script>");
-        t.site.add("https://b.test/", "text/html", "<p>another origin</p>");
-        t.open("https://a.test/");
-        let expected = serde_json::to_string(Identity::parse(profile).unwrap().user_agent()).unwrap();
-        assert_eq!(t.eval("initialUA"), expected);
-        assert!(t.engine.set_identity("evolve").is_err());
-        if profile.starts_with("firefox") {
-            assert_eq!(t.eval("navigator.vendor"), "\"\"");
-            assert_eq!(t.eval("'userAgentData' in navigator || 'deviceMemory' in navigator || 'connection' in navigator"), "false");
-            assert_eq!(t.eval("navigator.appVersion"), "\"5.0 (X11)\"");
-        }
-        t.open("https://b.test/");
-        assert_eq!(t.eval("navigator.userAgent"), expected);
+fn identifies_itself_as_evolve_browser_and_names_no_other_browser() {
+    use evolve_browser::identity::USER_AGENT;
+    assert!(USER_AGENT.starts_with("Mozilla/5.0 (X11; Linux x86_64) EvolveBrowser/"), "{USER_AGENT}");
+    for other in ["Chrome", "Chromium", "Firefox", "Safari", "AppleWebKit", "Gecko", "Edg", "OPR"] {
+        assert!(!USER_AGENT.contains(other), "{USER_AGENT} names {other}");
     }
-    assert!(Identity::parse("invalid\r\nInjected: yes").is_err());
+    let mut t = h();
+    t.site.add("https://a.test/", "text/html", "<script>window.initialUA = navigator.userAgent</script>");
+    t.site.add("https://b.test/", "text/html", "<p>another origin</p>");
+    t.open("https://a.test/");
+    let expected = serde_json::to_string(USER_AGENT).unwrap();
+    assert_eq!(t.eval("initialUA"), expected);
+    t.open("https://b.test/");
+    assert_eq!(t.eval("navigator.userAgent"), expected);
+    assert_eq!(t.eval("'Mozilla/' + navigator.appVersion === navigator.userAgent"), "true");
+    assert_eq!(t.eval("navigator.vendor"), "\"\"");
+    assert_eq!(t.eval("navigator.userAgentData.brands.map(b => b.brand).join()"), "\"EvolveBrowser\"");
+    // An agent can drive any page, so pages are always told so.
+    assert_eq!(t.eval("navigator.webdriver"), "true");
 }
 
 #[test]
@@ -105,7 +104,7 @@ fn dom_apis_behave_like_a_browser() {
         ("typeof crypto.randomUUID()", "\"string\""),
         ("(() => { localStorage.setItem('k', 'v'); return localStorage.getItem('k') })()", "\"v\""),
         ("location.hostname", "\"a.test\""),
-        ("navigator.userAgent.includes('Chrome')", "true"),
+        ("navigator.userAgent.includes('EvolveBrowser')", "true"),
         ("matchMedia('(min-width: 600px)').matches", "true"),
         ("document.querySelector('span') instanceof HTMLSpanElement && document.body instanceof HTMLElement", "true"),
         ("new Intl.NumberFormat('en-US').format(1234567.891)", "\"1,234,567.891\""),

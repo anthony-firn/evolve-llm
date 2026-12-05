@@ -1,44 +1,17 @@
-//! Fixed diagnostic identities. These change content negotiation, not the browser engine.
+//! How the engine identifies itself to sites. There is one identity, EvolveBrowser, and it names
+//! no other browser: `Mozilla/5.0` and the platform token are the generic prefix nearly every
+//! browser sends, and the only product token is this engine's own. See docs/browser.md,
+//! "How the engine identifies itself".
 
-#[derive(Clone, Copy, Default)]
-pub enum Identity {
-    #[default]
-    Legacy,
-    FirefoxEsr,
-    Firefox,
-    Chrome,
-    Evolve,
-}
+/// The HTTP `User-Agent` header and `navigator.userAgent`.
+pub const USER_AGENT: &str = concat!("Mozilla/5.0 (X11; Linux x86_64) EvolveBrowser/", env!("CARGO_PKG_VERSION"));
 
-impl Identity {
-    pub fn parse(profile: &str) -> Result<Self, &'static str> {
-        match profile {
-            "legacy" => Ok(Self::Legacy),
-            "firefox-esr" => Ok(Self::FirefoxEsr),
-            "firefox" => Ok(Self::Firefox),
-            "chrome" => Ok(Self::Chrome),
-            "evolve" => Ok(Self::Evolve),
-            _ => Err("Unknown browser identity profile"),
-        }
-    }
-
-    pub fn user_agent(self) -> &'static str {
-        match self {
-            Self::Legacy => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 EvolveBrowser/0.1",
-            Self::FirefoxEsr => "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0",
-            Self::Firefox => "Mozilla/5.0 (X11; Linux x86_64; rv:160.0) Gecko/20100101 Firefox/160.0",
-            Self::Chrome => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            Self::Evolve => "Mozilla/5.0 (X11; Linux x86_64) EvolveBrowser/0.1",
-        }
-    }
-
-    pub fn navigator_json(self) -> String {
-        let chromium = matches!(self, Self::Legacy | Self::Chrome);
-        serde_json::json!({
-            "userAgent": self.user_agent(),
-            "appVersion": if matches!(self, Self::FirefoxEsr | Self::Firefox) { "5.0 (X11)" } else { &self.user_agent()[8..] },
-            "vendor": if chromium { "Google Inc." } else { "" },
-            "chromium": chromium,
-        }).to_string()
-    }
+/// The navigator values the prelude exposes, derived from `USER_AGENT`.
+pub fn navigator_json() -> String {
+    serde_json::json!({
+        "userAgent": USER_AGENT,
+        "appVersion": &USER_AGENT["Mozilla/".len()..],
+        "version": env!("CARGO_PKG_VERSION"),
+        "majorVersion": env!("CARGO_PKG_VERSION_MAJOR"),
+    }).to_string()
 }
