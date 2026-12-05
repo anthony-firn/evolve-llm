@@ -391,7 +391,7 @@ def main():
             def answer(d, name=name):
                 q = d.message.split("\n\n", 1)[-1]
                 allow = (not q.startswith("Merge") or name == "merge") and not any(int(x) > 20 for x in re.findall(r" -(\d+)", q))
-                questions.append((q, allow))
+                questions.append((d.message.rsplit("\n\n", 1)[0] if q == "Allow this?" else q, allow))  # a browser action: its text
                 d.accept() if allow else d.dismiss()
             page.on("dialog", answer)
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -410,10 +410,11 @@ def main():
                 page.wait_for_selector("#app[data-phase=ready]", timeout=int(a.minutes * 60000))
             except Exception:
                 timed_out = True
-            time.sleep(1)
+            seconds = round(time.time() - t0)
+            time.sleep(1)  # the last trace events still arriving
             events = [json.loads(l) for l in trace.read_text().splitlines()[seen:]]
             run = {
-                "task": name, "seconds": round(time.time() - t0), "timed_out": timed_out,
+                "task": name, "seconds": seconds, "timed_out": timed_out,
                 "turns": sum(e["type"] == "turn" for e in events), "calls": sum(e["type"] == "tool" for e in events),
                 "failed": sum(e["type"] == "result" and e.get("error") for e in events), "repairs": sum(e["type"] == "retry" for e in events),
                 "reply": reply_text(page),

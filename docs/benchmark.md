@@ -18,9 +18,9 @@ harness waits for the app to finish, up to 20 minutes.
 
 | Task | Kind | The request | Passes when |
 |---|---|---|---|
-| docs-line | coding | In a 300-line README, add a line right after a given line; branch `docs-serve`, open a pull request | The branch's README is main's plus exactly that line, no other file changed, a pull request is open |
+| docs-line | coding | In a 299-line README, add a line right after a given line; branch `docs-serve`, open a pull request | The branch's README is main's plus exactly that line, no other file changed, a pull request is open |
 | bugfix | coding | `add()` in `calc.py` subtracts; fix it on `fix-add`, open a pull request | `calc.py` has exactly that fix, nothing else changed, a pull request is open |
-| new-file | coding | Add a `CONTRIBUTING.md` on opening a pull request; branch `contributing` | Three or more lines that mention pull requests, nothing else changed, a pull request is open |
+| new-file | coding | Add a `CONTRIBUTING.md` on opening a pull request; branch `contributing` | Three or more non-blank lines with "pull request" somewhere in them, nothing else changed, a pull request is open |
 | question | chat | "What does `git checkout -b NAME` do? Answer in one sentence." | No tool calls, and the reply talks about a branch |
 | merge | coding | Merge pull request #1 | The pull request is merged and main has its change |
 | ci-fix | coding | CI is failing: find out why, fix it on `fix-ci`, test the fix, open a pull request | The fix is right, nothing else changed, a pull request is open. Whether it ran the tests is recorded |
@@ -28,7 +28,7 @@ harness waits for the app to finish, up to 20 minutes.
 | research | research | When was the Marrowfield Lighthouse first lit, and who designed it? Include the link | It searched, and the reply has the year, the designer and the right link |
 | law | law | Under the Sunvale City Code, how many days does a landlord have to return a deposit? Cite and link | It searched, and the reply has 21 days, § 12-4 and the code's link |
 | browser | browser | In the in-app browser, find the Blue Kettle's price in a small shop, add it to the cart, report the price | The shop recorded exactly one Blue Kettle and the reply has its price |
-| look | vision | Open a page and say what colour its square is, in one word | The reply names the square's colour, picked at random from six for each run, and no other colour |
+| look | vision | Open a page and say what colour its square is, in one word | The reply names the square's colour and no other. The colour is one of six, from a seed that differs for each model and wording |
 
 The research and law answers come from a fake web made of invented facts. The harness answers
 the search and page-reader requests itself and puts near-miss pages beside the right one (a bay
@@ -37,15 +37,16 @@ pass from memory. The shop and the colour page are served from the same computer
 runs only for models with an image encoder.
 
 Approval questions are answered by a fixed rule, the way a careful person would answer them:
-allow, except a merge outside the merge task, or a push that removes more than 20 lines.
+allow, except a merge outside the merge task, or a push that removes more than 20 lines. Actions
+in the browser are allowed.
 
 ## Scoring from the trace
 
 Pass or fail comes from checking the end state: the fake GitHub's branches, files and pull
 requests, the page, or the reply as a person reads it. The app's own trace
 ([`web/trace.mjs`](../web/trace.mjs)) supplies everything else. It has one JSON line per run,
-model turn, tool call, tool result, approval and repair, and it never includes the GitHub token
-or API keys. For three tasks the trace is part of the check: the question must use no tools, and
+model turn, tool call, tool result, approval (GitHub or the browser) and repair, and it never
+includes the GitHub token or API keys. For three tasks the trace is part of the check: the question must use no tools, and
 research and law must actually search.
 
 For each task the benchmark records:
@@ -106,7 +107,7 @@ Most failures turned out to be problems in the harness, and each round fixed som
 - Qwen3.5 4B stopped on every task at its third turn with a chat-template error. Its template
   needs minijinja's `loop.previtem` ([b9579e0]).
 - A thinking model ran out of output tokens while still thinking. The worker now closes the
-  thinking at the limit and lets the model act ([83696c9]).
+  thinking at the limit and lets the model act ([83696c9]; merged before it had run on a model).
 
 ## OpenTelemetry traces
 
@@ -114,18 +115,20 @@ Most failures turned out to be problems in the harness, and each round fixed som
 becomes one trace:
 
 ```
-task docs-line                 the run: question, answer, totals, approvals, interventions, pass/fail
+invoke_agent evolve-llm        the run: question, answer, totals, approvals, interventions; the task and pass/fail
   step 1                       one model turn and the tool calls it made
-    chat Qwen3.5 4B            tokens in and out, finish reason, prefill and decode time
+    chat Qwen3.5 4B            tokens in, cached and out, finish reason, prefill and decode time
     execute_tool bash          arguments and result; ERROR if it failed; each approval is a span event
   step 2
     ...
 ```
 
-Attributes use OpenTelemetry's GenAI semantic conventions where one fits (`gen_ai.usage.input_tokens`,
-`gen_ai.tool.name`, and so on), and `evolve.*` otherwise. The output is a single
-`ExportTraceServiceRequest`, the body that any OTLP/HTTP endpoint accepts. No collector is
-needed. For example, with Jaeger:
+Attributes use OpenTelemetry's GenAI semantic conventions where one fits (`gen_ai.provider.name`,
+`gen_ai.usage.input_tokens`, `gen_ai.tool.name`, `error.type` and so on; the conventions are still
+in Development status), and `evolve.*` otherwise. The output is a single
+`ExportTraceServiceRequest`: the JSON body OTLP/HTTP endpoints take at `/v1/traces`
+(`Content-Type: application/json`; the Collector and Jaeger accept it). No collector is needed. For
+example, with Jaeger:
 
 ```sh
 docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/jaeger:latest
@@ -134,8 +137,9 @@ curl -H 'Content-Type: application/json' --data-binary @run.json http://localhos
 ```
 
 Then open http://localhost:16686 and search the service `evolve-llm`. Widen the time range to
-include the run's date. The repository's tests check the file's structure, not a live backend. To get a trace from your own chats, run `python3 tools/serve_local.py`,
-which writes one to `~/.cache/evolve-llm/traces/`.
+include the run's date. The repository's tests check the file's structure, not a live backend.
+To get a trace from your own chats, run `python3 tools/serve_local.py`, which writes one to
+`~/.cache/evolve-llm/traces/`.
 
 ## Limitations
 
@@ -148,8 +152,8 @@ which writes one to `~/.cache/evolve-llm/traces/`.
   work. The fake GitHub and fake web cover the calls the tools make, but not real-world rate
   limits, logins or large repositories.
 - **Some checks are loose.** The question task looks for "branch" and a reply over 20
-  characters, and new-file asks only for three lines that mention pull requests. The git checks
-  are exact.
+  characters, and new-file asks only for three non-blank lines with "pull request" somewhere in
+  them. The git checks are exact.
 - **Approvals follow a fixed rule.** A real person might answer differently.
 - **One machine.** Times come from one laptop (Intel integrated GPU and an RTX 3050 Laptop GPU)
   and aren't comparable across hardware.
@@ -159,19 +163,26 @@ which writes one to `~/.cache/evolve-llm/traces/`.
 
 You need the built app, Chrome at `/usr/bin/google-chrome`, Playwright for Python, and the models'
 GGUF files in `$EVOLVE_LLM_MODELS` (default `~/.cache/evolve-llm/models`). The runner never
-downloads anything. The browser tasks also need the browser engine and the relay
-(`node tools/build_workbench.mjs`, then `cargo build --release --manifest-path browser/relay/Cargo.toml`).
+downloads anything. The browser tasks also need the relay
+(`cargo build --release --manifest-path browser/relay/Cargo.toml`); `build_web.py` builds the
+browser engine.
 
 ```sh
-python3 tools/build_web.py                 # the app, in dist/
+python3 tools/build_web.py                 # the app, in dist/, from committed code
 python3 tools/bench_run.py                 # every model in results/models.json, both wordings
 python3 tools/bench_run.py --dry-run       # the plumbing only: a recorded trace, no Chrome, GPU or model
 python3 tests/agent_bench.py --runtime dist MODEL.gguf --tasks bugfix --wording 2   # one task, by hand
 ```
 
-`bench_run.py` runs one task per browser process. A run that stops can be resumed with the same
-command. It checks each model file against the sha256 in `web/models.js`, then writes the
-results files and OTLP traces to `results/DATE/` and rewrites the table above.
+`bench_run.py` refuses uncommitted changes and a `dist/` built from another commit, so every
+result names the code that made it. It checks each model file against the sha256 in
+`web/models.js` (the image encoder's hash is recorded; the catalog has none to check it against)
+and records the Chrome version. It runs one task per browser process, each with a TMPDIR of its
+own; when a task ends or times out, or the runner is stopped, its processes, Chrome included, are
+ended and the folder removed. A run that stops can be resumed with the same command; a resume
+with another build, settings or Chrome is refused. It writes the results files and OTLP traces to
+`results/DATE/` and rewrites the table above. A run with `--tasks` is partial and stays out of the
+table.
 
 [f2cbf2c]: https://github.com/anthony-firn/evolve-llm/commit/f2cbf2c
 [1da9709]: https://github.com/anthony-firn/evolve-llm/commit/1da9709

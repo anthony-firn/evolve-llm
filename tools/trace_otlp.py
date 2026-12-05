@@ -7,15 +7,16 @@ Writes one OTLP/JSON ExportTraceServiceRequest on a single line: the body an OTL
 takes at /v1/traces, and a line the Collector's otlpjsonfile receiver reads. Nothing needs to be
 running to make it. Each agent run in the file is one trace:
 
-    task NAME (or invoke_agent)   the run, from the request to the answer; approvals and
-                                  interventions counted, the benchmark's score when known
+    invoke_agent evolve-llm       the run, from the request to the answer; approvals and
+                                  interventions counted, the benchmark's task and score when known
       step N                      one model turn and the tool calls it made
-        chat MODEL                the turn: tokens in and out, finish reason, prefill/decode time
+        chat MODEL                the turn: tokens in, cached and out, finish reason, prefill and
+                                  decode time
         execute_tool NAME         each call, status ERROR when it failed; each approval asked
-                                  while it ran is a span event
+                                  while it ran (GitHub or the browser) is a span event
 
-Names follow OpenTelemetry's GenAI semantic conventions where one fits (gen_ai.*), evolve.*
-otherwise. Span and trace IDs come from a hash of the run, so the same trace gives the same file.
+Names follow OpenTelemetry's GenAI semantic conventions (still in Development status) where one
+fits (gen_ai.*, error.type), evolve.* otherwise. Span and trace IDs come from a hash of the run, so the same trace gives the same file.
 The trace itself never holds the GitHub token or API keys (web/trace.mjs); text is cut at 2,000
 characters here.
 """
@@ -26,6 +27,8 @@ import json
 from pathlib import Path
 
 CLIP = 2000
+PROVIDER = "evolve-llm"  # gen_ai.provider.name: the engine in this repository runs the model
+INTERNAL, CLIENT = 1, 3  # span kinds
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 
 
@@ -101,7 +104,7 @@ def summary(run):
         "failed_calls": sum(e["type"] == "result" and bool(e.get("error")) for e in ev),
         "repairs": sum(e["type"] == "retry" for e in ev),
         "approvals": {"requested": len(asks), "declined": sum(not e.get("allowed") for e in asks)},
-        "tokens": {"input": sum(e.get("promptTokens") or 0 for e in turns), "input_computed": sum(computed) if computed else None,
+        "tokens": {"input": sum(e.get("promptTokens") or 0 for e in turns), "input_computed": sum(computed) if turns and len(computed) == len(turns) else None,
                    "output": sum(e.get("tokens") or 0 for e in turns)},
     }
 
@@ -157,8 +160,10 @@ def run_spans(run, task=None):
     t0 = ns(start["time"])
     spans = []
 
-    def span(sid, parent, name, s, e, attrs, events=(), error=None):
-        spans.append({"traceId": trace_id, "spanId": sid, **({"parentSpanId": parent} if parent else {}), "name": name, "kind": 1,
+    def span(sid, parent, name, s, e, attrs, events=(), error=None, error_type=None, kind=INTERNAL):
+        if error:
+            attrs = {**attrs, "error.type": error_type}
+        spans.append({"traceId": trace_id, "spanId": sid, **({"parentSpanId": parent} if parent else {}), "name": name, "kind": kind,
                       "startTimeUnixNano": str(s), "endTimeUnixNano": str(max(s, e)), "attributes": attributes(attrs),
                       **({"events": list(events)} if events else {}), "status": {"code": 2, "message": clip(error)} if error else {}})
         return max(s, e)
@@ -170,13 +175,16 @@ def run_spans(run, task=None):
         t_end = ns(turn["time"])
         t_start = max(t0, t_end - int(turn.get("ms") or 0) * 1_000_000)
         nxt = ns(by_turn[i]["turn"]["time"]) - int(by_turn[i]["turn"].get("ms") or 0) * 1_000_000 if i < len(by_turn) else (ns(end["time"]) if end else last)
-        chat = {"gen_ai.operation.name": "chat", "gen_ai.request.model": model, "gen_ai.usage.input_tokens": turn.get("promptTokens"),
+        cached = turn["promptTokens"] - turn["computed"] if isinstance(turn.get("promptTokens"), int) and isinstance(turn.get("computed"), int) else None
+        chat = {"gen_ai.operation.name": "chat", "gen_ai.provider.name": PROVIDER, "gen_ai.request.model": model,
+                "gen_ai.usage.input_tokens": turn.get("promptTokens"), "gen_ai.usage.cache_read.input_tokens": cached,
                 "gen_ai.usage.output_tokens": turn.get("tokens"), "gen_ai.response.finish_reasons": [turn["reason"]] if turn.get("reason") else None,
                 "evolve.prompt.computed_tokens": turn.get("computed"), "evolve.prefill_ms": turn.get("prefillMs") or None,
                 "evolve.decode_ms": turn.get("decodeMs") or None}
         if turn.get("text"):
-            chat["gen_ai.output.messages"] = json.dumps([{"role": "assistant", "parts": [{"type": "text", "content": clip(turn["text"])}], "finish_reason": turn.get("reason")}])
-        step_end = span(span_id(trace_id, "step", i, "chat"), sid, f"chat {model}", t_start, t_end, chat, error=turn.get("error"))
+            message = {"role": "assistant", "parts": [{"type": "text", "content": clip(turn["text"])}], **({"finish_reason": turn["reason"]} if turn.get("reason") else {})}
+            chat["gen_ai.output.messages"] = json.dumps([message])
+        step_end = span(span_id(trace_id, "step", i, "chat"), sid, f"chat {model}", t_start, t_end, chat, error=turn.get("error"), error_type="model_error", kind=CLIENT)
         for j, c in enumerate(st["tools"], 1):
             call, res = c["call"], c["result"]
             c_end = ns(res["time"]) if res else max(ns(call["time"]), min(nxt, last))
@@ -186,18 +194,20 @@ def run_spans(run, task=None):
                      "evolve.approvals.declined": sum(not a.get("allowed") for a in asks), "evolve.incomplete": True if not res else None}
             evs = [event(a, "approval", {"evolve.approval.question": a.get("question"), "evolve.approval.allowed": bool(a.get("allowed"))}) for a in asks]
             step_end = max(step_end, span(span_id(trace_id, "step", i, "tool", j), sid, f"execute_tool {call.get('name')}", ns(call["time"]), c_end, attrs, evs,
-                                          error="the tool returned an error" if res and res.get("error") else None))
+                                          error="the tool returned an error" if res and res.get("error") else None, error_type="tool_error"))
         notes = [event(n, "format_repair", {"evolve.message": n.get("message")}) if n["type"] == "retry" else event(n) for n in st["notes"]]
         step_end = max([step_end] + [ns(n["time"]) for n in st["notes"]])
         span(sid, root_id, f"step {i}", t_start, step_end,
              {"evolve.step": i, "evolve.tool_calls": len(st["tools"]), "evolve.repairs": sum(n["type"] == "retry" for n in st["notes"])},
-             notes, error=turn.get("error") if turn["type"] == "turn-error" else None)
+             notes, error=turn.get("error") if turn["type"] == "turn-error" else None, error_type="model_error")
 
     s = summary(run)
     declined = s["approvals"]["declined"]
     stopped = bool(end and end.get("stopped"))
-    root = {"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "evolve-llm", "gen_ai.request.model": model,
+    computed = s["tokens"]["input_computed"]
+    root = {"gen_ai.operation.name": "invoke_agent", "gen_ai.provider.name": PROVIDER, "gen_ai.agent.name": "evolve-llm", "gen_ai.request.model": model,
             "gen_ai.usage.input_tokens": s["tokens"]["input"], "gen_ai.usage.output_tokens": s["tokens"]["output"],
+            "gen_ai.usage.cache_read.input_tokens": s["tokens"]["input"] - computed if computed is not None else None,
             "evolve.prompt.computed_tokens": s["tokens"]["input_computed"], "evolve.question": start.get("question"),
             "evolve.answer": end.get("answer") if end else None, "evolve.turns": s["turns"], "evolve.tool_calls": s["tool_calls"],
             "evolve.failed_calls": s["failed_calls"], "evolve.repairs": s["repairs"],
@@ -207,8 +217,8 @@ def run_spans(run, task=None):
     if task:
         root.update({f"evolve.task.{k}" if k != "task" else "evolve.task": v for k, v in task.items()})
     evs = [event(e) for e in run["before"] + early]
-    span(root_id, None, f"task {task['task']}" if task and task.get("task") else "invoke_agent evolve-llm", t0, ns(end["time"]) if end else last,
-         root, evs, error=end.get("error") if end else None)
+    span(root_id, None, "invoke_agent evolve-llm", t0, ns(end["time"]) if end else last, root, evs,
+         error=end.get("error") if end else None, error_type="run_error")
     return [spans[-1]] + spans[:-1]
 
 

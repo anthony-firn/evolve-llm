@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Benchmark tools (OTLP export, results, dry run; standard library only)
+        run: python3 -B tests/bench_tools_test.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown, wasm32-wasip1
@@ -22,8 +24,6 @@ jobs:
         run: cargo test --release
       - name: Browser module tests
         run: npm test
-      - name: Benchmark tools (OTLP export, results, dry run; standard library only)
-        run: python3 -B tests/bench_tools_test.py
       - name: Install wasm-bindgen
         run: cargo install wasm-bindgen-cli --version "$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" --locked
       - name: Build the web app

@@ -13,8 +13,8 @@ GGUF files, single or split. It is tested in Chrome on Linux with NVIDIA and Int
 against reference implementations (see [Verification](#verification)). The largest models it
 reads (DeepSeek V3.1, Kimi K2, Kimi K3.1 Pro) have not been run end to end yet; see [Limits](#limits).
 
-**Agent benchmark:** eleven fixed tasks (coding against a fake GitHub, research, law, browsing
-and vision), each in two wordings. The end state decides pass or fail, the app's trace supplies
+**Agent benchmark:** eleven fixed tasks (coding against a fake GitHub, chat, research, law,
+browsing and vision), each in two wordings. The end state decides pass or fail, the app's trace supplies
 the counts, and each run exports as OpenTelemetry. See [docs/benchmark.md](docs/benchmark.md);
 results are pending their first recorded run.
 

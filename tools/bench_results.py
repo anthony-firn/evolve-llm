@@ -4,7 +4,7 @@
     python3 tools/bench_results.py                              # print the tables
     python3 tools/bench_results.py --update docs/benchmark.md   # rewrite the page's results block
 
-Dry runs (tools/bench_run.py --dry-run) are never shown. With no results files the block says
+Dry runs (tools/bench_run.py --dry-run) and partial runs (--tasks) are never shown. With no results files the block says
 the runs are pending; nothing is filled in.
 """
 import argparse
@@ -29,8 +29,8 @@ def missing(value, schema, where=""):
     return out
 
 
-def load(paths=None, dry=False):
-    """Results files, in date order. Dry runs only with dry=True."""
+def load(paths=None, hidden=False):
+    """Results files, in date order. Dry runs and partial runs only with hidden=True."""
     schema = json.loads((RESULTS / "schema.json").read_text())
     docs = []
     for p in sorted(paths if paths is not None else RESULTS.glob("*/*.json")):
@@ -38,7 +38,7 @@ def load(paths=None, dry=False):
         problems = missing(d, schema) + ([] if d.get("schema") == schema["properties"]["schema"]["const"] else ["not a results file"])
         if problems:
             raise SystemExit(f"{p}: {'; '.join(problems)}")
-        if dry or not d.get("dry_run"):
+        if hidden or not (d.get("dry_run") or d.get("partial")):
             docs.append(d)
     return sorted(docs, key=lambda d: (d["date"], d["model"]["id"], d["wording"]))
 
@@ -64,7 +64,7 @@ def render(docs):
         summary.append([d["model"]["name"], d["model"]["quantization"], d["wording"], f"{sum(t['ok'] for t in ts)}/{len(ts)}", by_kind,
                         f"{statistics.median(t['seconds'] for t in ts):.0f} s", f"{sum(t['tokens']['input'] for t in ts):,} / {sum(t['tokens']['output'] for t in ts):,}",
                         f"{sum(t['approvals']['requested'] for t in ts)} / {sum(t['approvals']['declined'] for t in ts)}",
-                        sum(t["interventions"] for t in ts), f"{d['date']}, {d['build']['commit'] or '?'}"])
+                        sum(t["interventions"] for t in ts), f"{d['date']}, {(d['build']['commit'] or '?')[:7]}"])
     out = [table(["Model", "Quantization", "Wording", "Passed", "By kind", "Median time per task", "Tokens in / out",
                   "Approvals asked / declined", "Interventions", "Date, build"], summary)]
     # Per task: the latest run of each model and wording.

@@ -24,6 +24,19 @@ def run(*args, env=None):
 WASM_FEATURES = "+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext,+mutable-globals"
 
 
+# What a build or a benchmark run is made from: HEAD, with -dirty when tracked files differ from it.
+# The benchmark's own outputs and the bytecode the repository tracks do not count.
+NOT_SOURCE = (":!*__pycache__*", ":!docs/benchmark.md", ":!results")
+
+
+def source_commit(root=ROOT):
+    git = lambda *args: subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)  # noqa: E731
+    head = git("rev-parse", "HEAD").stdout.strip()
+    if not head:
+        return None
+    return head + ("-dirty" if git("diff", "--quiet", "HEAD", "--", ".", *NOT_SOURCE).returncode == 1 else "")
+
+
 def locked_version(name):
     lock = (ROOT / "Cargo.lock").read_text()
     m = re.search(rf'name = "{name}"\nversion = "([^"]+)"', lock)
@@ -60,6 +73,7 @@ def main():
         "wasm_bindgen": have,
         "wasm_opt": optimized,
         "target_features": WASM_FEATURES,
+        "commit": source_commit(),
     }, indent=2) + "\n")
     print(f"built {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}: engine {bg.stat().st_size / 1e6:.2f} MB")
 

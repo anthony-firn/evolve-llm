@@ -14,15 +14,17 @@ DATE/raw/                        what tests/agent_bench.py wrote for each task, 
 
 A results file records:
 
-- **what ran**: the model's file, quantization and sha256 (checked against `web/models.js`), the
-  harness commit and the engine build, the machine, and the sampling (temperature and seed, read
-  from the app's agent turns).
+- **what ran**: the model's file, quantization and sha256 (checked against `web/models.js`; the
+  image encoder's is recorded), the commit (a real run refuses uncommitted changes and a `dist/`
+  built from another commit), the engine build, Chrome's version, the machine, and the sampling
+  (temperature and seed, read from the built app's agent turns).
 - **for each task**: pass or fail and what the check found, time, model turns, tool calls,
   failed calls, repairs, approvals asked and declined, interventions, and input and output tokens.
 
 Turn the files into the tables on the benchmark page with
 `python3 tools/bench_results.py --update docs/benchmark.md`. The runner does this after each run.
-Dry runs (`--dry-run`) write to a temporary folder, are marked `"dry_run": true`, and never
-appear in the tables.
+Dry runs (`--dry-run`) write to a temporary folder and are marked `"dry_run": true`; runs of
+some tasks only (`--tasks`) are marked `"partial": true`. Neither appears in the tables.
+`raw/run.json` holds a run's conditions, and resuming under other conditions is refused.
 
 No runs have been recorded yet.

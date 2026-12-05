@@ -5,16 +5,21 @@
   "type": "object",
   "required": ["schema", "date", "build", "model", "sampler", "settings", "wording", "tasks"],
   "additionalProperties": false,
+  "if": {"not": {"required": ["dry_run"], "properties": {"dry_run": {"const": true}}}},
+  "then": {"properties": {"model": {"properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}}},
   "properties": {
     "schema": {"const": "evolve-llm-bench/1"},
     "date": {"type": "string", "format": "date", "description": "The day the run started (UTC)."},
     "dry_run": {"type": "boolean", "description": "True when a recorded trace stood in for the model (tools/bench_run.py --dry-run): not a result."},
+    "partial": {"type": "boolean", "description": "True when only some of the model's tasks ran (--tasks): left out of the tables."},
+    "chrome": {"type": ["string", "null"], "description": "The browser that ran the app (WebGPU changes between versions)."},
     "build": {
       "type": "object",
       "required": ["commit"],
       "additionalProperties": false,
       "properties": {
-        "commit": {"type": ["string", "null"], "description": "git commit of the harness, with -dirty for uncommitted changes."},
+        "commit": {"type": ["string", "null"], "description": "git commit of the harness; a real run refuses uncommitted changes."},
+        "app_commit": {"type": ["string", "null"], "description": "The commit the benchmarked app was built from (dist/pkg/BUILD.json); a real run requires it to be the same."},
         "wasm_sha256": {"type": ["string", "null"], "description": "The engine in the benchmarked build (dist/pkg/BUILD.json)."}
       }
     },
@@ -30,7 +35,8 @@
         "file": {"type": "string"},
         "quantization": {"type": "string", "description": "GGUF weight format, e.g. Q4_K_M."},
         "sha256": {"type": ["string", "null"], "description": "Of the file that ran, checked against web/models.js."},
-        "vision": {"type": ["string", "null"], "description": "The image encoder (mmproj) file, when the vision task ran."}
+        "vision": {"type": ["string", "null"], "description": "The image encoder (mmproj) file, when the vision task ran."},
+        "vision_sha256": {"type": ["string", "null"], "description": "Of the image encoder that ran: recorded, not checked (web/models.js has no hash for it)."}
       }
     },
     "sampler": {
@@ -54,12 +60,13 @@
         "thinking": {"type": "boolean"},
         "gpu": {"enum": ["pooled", "high", "low"]},
         "minutes_per_task": {"type": "number"},
-        "harness_seed": {"type": ["integer", "null"], "description": "Seeds the harness's own choices (the look task's colour)."}
+        "harness_seed": {"type": ["integer", "null"], "description": "Seeds the harness's own choices (the look task's colour): each model and wording runs with sha256(seed|model id|wording) mod 2^32."}
       }
     },
     "wording": {"enum": [1, 2], "description": "1: the tasks as first written; 2: the same tasks said another way."},
     "tasks": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
         "required": ["task", "kind", "ok", "detail", "seconds", "timed_out", "turns", "tool_calls", "failed_calls", "repairs", "approvals", "interventions", "tokens"],
