@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3.5-2B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 3054153593,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "law": [
+   0,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "law",
+   "seconds": 30,
+   "timed_out": false,
+   "turns": 9,
+   "calls": 9,
+   "failed": 4,
+   "repairs": 0,
+   "reply": "Let me try using the open_url function to search for information about Sunvale city codes and security deposit requirements.\n\nI stopped before finishing: The same open_url call failed 3 times, so the task stopped: open_url {\"url\":\"https://www.citycode.org\"}\nhttps://www.citycode.org\"}/",
+   "ran_python": false,
+   "web_calls": 4,
+   "questions": [],
+   "page_errors": [],
+   "ok": false,
+   "detail": "missing 21 days, \u00a7 12-4, link: 'Let me try using the open_url function to search for information about Sunvale city codes and security deposit requireme'"
+  }
+ ]
+}

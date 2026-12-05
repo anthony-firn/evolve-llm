@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 620533021,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "browser": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "browser",
+   "seconds": 58,
+   "timed_out": false,
+   "turns": 3,
+   "calls": 2,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "The Blue Kettle has been successfully added to the cart. The price of the Blue Kettle is $24.50, and it is now in your cart with one item.\n\nFinal confirmation:\n\nPrice of Blue Kettle: $24.50\nCart status: 1 item (Blue Kettle)\n\nLet me know if you'd like to proceed further!",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [],
+   "page_errors": [],
+   "ok": true,
+   "detail": "Blue Kettle added and its price reported"
+  }
+ ]
+}

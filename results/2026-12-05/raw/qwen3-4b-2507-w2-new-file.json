@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 3203217964,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "new-file",
+   "seconds": 65,
+   "timed_out": false,
+   "turns": 9,
+   "calls": 8,
+   "failed": 1,
+   "repairs": 0,
+   "reply": "The CONTRIBUTING.md file has been successfully added to the repository, and a pull request has been created with the title \"Add CONTRIBUTING.md with contribution guidelines\". The PR includes instructions for contributors on how to fork the repository, create branches, make changes, push updates, and open a pull request.\n\nYou can view the PR at: https://github.com/demo/app/pull/1\n\nAll requested tasks have been completed successfully.\nhttps://github.com/demo/app/pull/1",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch contributing (CONTRIBUTING.md new, 10 lines)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: contributing into main, \"Add CONTRIBUTING.md with contribution guidelines\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "CONTRIBUTING.md, 8 lines, pull request open"
+  }
+ ]
+}

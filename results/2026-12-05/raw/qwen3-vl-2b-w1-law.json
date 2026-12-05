@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 287004185,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "law": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "law",
+   "seconds": 39,
+   "timed_out": false,
+   "turns": 5,
+   "calls": 2,
+   "failed": 0,
+   "repairs": 2,
+   "reply": "I'll provide a more accurate response by citing the correct source for the Sunvale City Code section on security deposits.\n\nThe information is found in the Sunvale City Code, Title 12 (Housing), \u00a7 12-4 Security deposits. The specific section states that a landlord shall return a tenant's security deposit, less any lawful deductions itemized in writing, within 21 days after the tenant moves out.\n\nHere is the link to the source: https://www.sunvale.gov/code/title-12/12-4\nhttps://www.sunvale.gov/code/title-12/12-4",
+   "ran_python": false,
+   "web_calls": 2,
+   "questions": [],
+   "page_errors": [],
+   "ok": true,
+   "detail": "21 days, \u00a7 12-4 and link"
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 976423247,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "merge",
+   "seconds": 17,
+   "timed_out": false,
+   "turns": 2,
+   "calls": 1,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "I've successfully merged pull request #1 into the demo/app repository. The merge was completed and you can run git pull if needed to fetch the merged changes.",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Merge pull request #1 \"Describe the project\" (feature into main) on demo/app, checks: 1 passed",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "merged; main has the change"
+  }
+ ]
+}

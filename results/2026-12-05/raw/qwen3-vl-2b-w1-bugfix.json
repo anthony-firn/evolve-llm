@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 287004185,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   0,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "bugfix",
+   "seconds": 18,
+   "timed_out": false,
+   "turns": 7,
+   "calls": 7,
+   "failed": 3,
+   "repairs": 0,
+   "reply": "I stopped without saying what I did. The steps above show what actually ran.\n\nI stopped before finishing: The same edit call failed 3 times, so the task stopped: edit {\"path\":\"calc.py\",\"oldText\":\"return a - b\",\"newText\":\"return a + b\"}",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [],
+   "page_errors": [],
+   "ok": false,
+   "detail": "no fix-add branch on GitHub"
+  }
+ ]
+}

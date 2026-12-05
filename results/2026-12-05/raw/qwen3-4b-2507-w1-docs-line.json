@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 620533021,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "docs-line",
+   "seconds": 93,
+   "timed_out": false,
+   "turns": 7,
+   "calls": 6,
+   "failed": 1,
+   "repairs": 0,
+   "reply": "I have successfully cloned the repository, modified the README.md to add the live trace serving command, committed the change, and opened a pull request. The PR includes a title and description explaining the addition of the new command for live trace debugging.\n\nThe changes are now visible in the GitHub interface at: https://github.com/demo/app/pull/1\n\nAll requested steps have been completed as per your instructions.\nhttps://github.com/demo/app/pull/1",
+   "ran_python": true,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch docs-serve (README.md +1 -0)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: docs-serve into main, \"Add live trace serving command\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "one line inserted, pull request open"
+  }
+ ]
+}

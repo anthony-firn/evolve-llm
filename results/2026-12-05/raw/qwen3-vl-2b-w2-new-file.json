@@ -1,0 +1,53 @@
+{
+ "model": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 2127898640,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "new-file",
+   "seconds": 58,
+   "timed_out": false,
+   "turns": 17,
+   "calls": 15,
+   "failed": 2,
+   "repairs": 1,
+   "reply": "I've completed the requested tasks for the demo/app repository:\n\nCloned the repository and created a new branch called contributing.\nAdded a CONTRIBUTING.md file with instructions on how to open a pull request.\nCommitted the changes to the contributing branch.\nPushed the changes to GitHub.\nCreated a pull request titled \"Add CONTRIBUTING.md\" for review.\n\nThe PR has been successfully created and is currently in an \"open\" state, with the merge requested by the person. Since they declined the merge, I've stopped here as per your instructions.\n\nI have now finished all steps and can end this task.",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch contributing (CONTRIBUTING.md new, 8 lines)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: contributing into main, \"Add CONTRIBUTING.md\"",
+     true
+    ],
+    [
+     "Merge pull request #1 \"Add CONTRIBUTING.md\" (contributing into main) on demo/app, checks: 1 passed",
+     false
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "CONTRIBUTING.md, 7 lines, pull request open"
+  }
+ ]
+}

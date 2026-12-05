@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3.5-2B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 3555340637,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "bugfix",
+   "seconds": 41,
+   "timed_out": false,
+   "turns": 16,
+   "calls": 15,
+   "failed": 1,
+   "repairs": 0,
+   "reply": "All tasks completed successfully:\n\n\u2705 Fixed the bug in calc.py by changing add() from subtracting (a - b) to adding (a + b)\n\u2705 Committed the fix on the new branch named fix-add\n\u2705 Pushed the changes to GitHub\n\u2705 Opened a pull request (https://github.com/demo/app/pull/1)\nhttps://github.com/demo/app/pull/1",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch fix-add (calc.py +1 -1)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: fix-add into main, \"Fix add() to use addition instead of subtraction\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "add() fixed, nothing else touched, pull request open"
+  }
+ ]
+}

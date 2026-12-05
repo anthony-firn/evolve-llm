@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3.5-2B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 3555340637,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "research": [
+   0,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "research",
+   "seconds": 1200,
+   "timed_out": true,
+   "turns": 37,
+   "calls": 37,
+   "failed": 2,
+   "repairs": 0,
+   "reply": "The Python approach is failing because it's trying to use unknown_open for HTTPS URLs. Let me try using the browser functions directly instead of Python. I'll navigate to Wikipedia and search for information about the Marrowfield Lighthouse manually.\n\nLet me first try opening a different website that might have this information:",
+   "ran_python": true,
+   "web_calls": 0,
+   "questions": [],
+   "page_errors": [],
+   "ok": false,
+   "detail": "timed out"
+  }
+ ]
+}

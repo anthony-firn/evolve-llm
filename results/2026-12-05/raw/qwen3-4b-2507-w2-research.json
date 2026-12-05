@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 3203217964,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "research": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "research",
+   "seconds": 37,
+   "timed_out": false,
+   "turns": 3,
+   "calls": 1,
+   "failed": 0,
+   "repairs": 1,
+   "reply": "The Marrowfield Lighthouse was designed by the engineer Elsbeth Varga and was first lit on 14 March 1887.\n\nSource: Marrowfield Lighthouse (Wikipedia)\nhttps://en.wikipedia.org/wiki/Marrowfield_Lighthouse",
+   "ran_python": false,
+   "web_calls": 1,
+   "questions": [],
+   "page_errors": [],
+   "ok": true,
+   "detail": "year, designer and link"
+  }
+ ]
+}

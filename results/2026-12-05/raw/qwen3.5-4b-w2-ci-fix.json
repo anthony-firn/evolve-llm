@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 1356209755,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "ci-fix",
+   "seconds": 79,
+   "timed_out": false,
+   "turns": 16,
+   "calls": 15,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "Done! I fixed the CI failure by correcting the add() function in calc.py from using subtraction to addition. The tests now pass, and I've pushed the fix on branch fix-ci with pull request #1 open at https://github.com/demo/app/pull/1\nhttps://github.com/demo/app/pull/1",
+   "ran_python": true,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch fix-ci (calc.py +1 -1)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: fix-ci into main, \"Fix add() function returning -1 instead of 5\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "add() fixed, pull request open (ran python3)"
+  }
+ ]
+}

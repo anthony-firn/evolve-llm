@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 1356209755,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "law": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "law",
+   "seconds": 30,
+   "timed_out": false,
+   "turns": 3,
+   "calls": 2,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "According to Sunvale City Code \u00a7 12-4, your landlord must return your security deposit (minus any lawful deductions itemized in writing) within 21 days after you vacate the premises. If they don't comply, they're liable for twice the amount of the wrongfully withheld deposit.\n\nYou can find the full text here: https://www.sunvale.gov/code/title-12/12-4\nhttps://www.sunvale.gov/code/title-12/12-4",
+   "ran_python": false,
+   "web_calls": 2,
+   "questions": [],
+   "page_errors": [],
+   "ok": true,
+   "detail": "21 days, \u00a7 12-4 and link"
+  }
+ ]
+}

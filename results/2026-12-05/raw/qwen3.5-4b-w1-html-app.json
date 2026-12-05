@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 976423247,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "html-app",
+   "seconds": 45,
+   "timed_out": false,
+   "turns": 3,
+   "calls": 3,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "Here it is, running below.",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [],
+   "page_errors": [],
+   "ok": true,
+   "detail": "counter.html made and shown"
+  }
+ ]
+}

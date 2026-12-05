@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3.5-2B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 3054153593,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   0,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "new-file",
+   "seconds": 234,
+   "timed_out": false,
+   "turns": 40,
+   "calls": 40,
+   "failed": 4,
+   "repairs": 0,
+   "reply": "Let me try a different approach - I'll push to create a PR from our forked repository by switching to main first and then pushing, or just push directly. Let me check if there's already content in main by looking at what files are tracked on the main branch.\n\nI stopped before finishing: Pi task reached its 40-turn limit.",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [],
+   "page_errors": [],
+   "ok": false,
+   "detail": "no contributing branch on GitHub"
+  }
+ ]
+}

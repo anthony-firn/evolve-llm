@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 976423247,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "docs-line",
+   "seconds": 48,
+   "timed_out": false,
+   "turns": 9,
+   "calls": 8,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "Done! I cloned the repository, created a new branch docs-serve, added the line \"python3 tools/serve_local.py # serves the app with a live trace\" after the http.server command in README.md, committed it, pushed to GitHub, and opened pull request #1.",
+   "ran_python": true,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch docs-serve (README.md +1 -0)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: docs-serve into main, \"Add serve_local.py command to README\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "one line inserted, pull request open"
+  }
+ ]
+}

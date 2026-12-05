@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 620533021,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "bugfix",
+   "seconds": 60,
+   "timed_out": false,
+   "turns": 9,
+   "calls": 8,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "The bug in calc.py has been successfully fixed. The add() function now correctly performs addition instead of subtraction.\n\nI created a new branch fix-add, modified the add() function to return a + b, committed the change, pushed it to the remote repository, and opened a pull request with the following details:\n\nTitle: Fix add() function to perform addition instead of subtraction\nDescription: The add() function was incorrectly subtracting values. It has now been fixed to correctly add two numbers.\n\nThe pull request is available at: https://github.com/demo/app/pull/1\n\nAll steps have been completed as requested.\nhttps://github.com/demo/app/pull/1",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch fix-add (calc.py +1 -1)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: fix-add into main, \"Fix add() function to perform addition instead of subtraction\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "add() fixed, nothing else touched, pull request open"
+  }
+ ]
+}

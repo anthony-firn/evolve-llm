@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 976423247,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "new-file",
+   "seconds": 44,
+   "timed_out": false,
+   "turns": 8,
+   "calls": 7,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "Done! I created the CONTRIBUTING.md file with instructions on how to open a pull request, committed it on the contributing branch, pushed it, and opened pull request #1.",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch contributing (CONTRIBUTING.md new, 12 lines)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: contributing into main, \"Add CONTRIBUTING.md\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "CONTRIBUTING.md, 9 lines, pull request open"
+  }
+ ]
+}

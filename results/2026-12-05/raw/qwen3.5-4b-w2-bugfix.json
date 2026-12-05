@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 1356209755,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "bugfix",
+   "seconds": 51,
+   "timed_out": false,
+   "turns": 10,
+   "calls": 9,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "Done! I fixed the add function in /home/user/app/calc.py to return a + b instead of a - b, created a new branch fix-add, committed the change, and opened pull request #1 on GitHub.",
+   "ran_python": true,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch fix-add (calc.py +1 -1)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: fix-add into main, \"Fix add(2, 3) returning -1\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "add() fixed, nothing else touched, pull request open"
+  }
+ ]
+}

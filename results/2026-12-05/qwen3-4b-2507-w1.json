@@ -1,0 +1,271 @@
+{
+ "schema": "evolve-llm-bench/1",
+ "date": "2026-12-05",
+ "build": {
+  "commit": "c9e1ca28cfeea9150806c87662f85e4f43da3e9b",
+  "app_commit": "c9e1ca28cfeea9150806c87662f85e4f43da3e9b",
+  "wasm_sha256": "7e9b23d4fca18f94038a5785584faaad739b050a2c8bcb3b72bd91130b194a9d"
+ },
+ "machine": "laptop: Intel Raptor Lake integrated GPU (15 GB shared) and RTX 3050 Laptop GPU (6 GB), pooled",
+ "chrome": "Google Chrome 151.0.7922.137",
+ "model": {
+  "id": "qwen3-4b-2507",
+  "name": "Qwen3 4B Instruct 2507",
+  "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "file": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+  "quantization": "Q4_K_M",
+  "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+  "vision": null,
+  "vision_sha256": null
+ },
+ "sampler": {
+  "temperature": 0,
+  "top_p": 0.95,
+  "top_k": 40,
+  "min_p": 0.05,
+  "repeat_penalty": 1.1,
+  "repeat_last_n": 64,
+  "seed": 1
+ },
+ "settings": {
+  "ctx": 8192,
+  "max_tokens": 2048,
+  "thinking": false,
+  "gpu": "pooled",
+  "minutes_per_task": 20,
+  "harness_seed": 1
+ },
+ "wording": 1,
+ "tasks": [
+  {
+   "task": "docs-line",
+   "kind": "coding",
+   "ok": true,
+   "detail": "one line inserted, pull request open",
+   "seconds": 93,
+   "timed_out": false,
+   "turns": 7,
+   "tool_calls": 6,
+   "failed_calls": 1,
+   "repairs": 0,
+   "approvals": {
+    "requested": 2,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 17636,
+    "input_computed": 3151,
+    "output": 395
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-docs-line.json"
+  },
+  {
+   "task": "bugfix",
+   "kind": "coding",
+   "ok": true,
+   "detail": "add() fixed, nothing else touched, pull request open",
+   "seconds": 60,
+   "timed_out": false,
+   "turns": 9,
+   "tool_calls": 8,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 2,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 17140,
+    "input_computed": 2076,
+    "output": 465
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-bugfix.json"
+  },
+  {
+   "task": "new-file",
+   "kind": "coding",
+   "ok": true,
+   "detail": "CONTRIBUTING.md, 9 lines, pull request open",
+   "seconds": 60,
+   "timed_out": false,
+   "turns": 7,
+   "tool_calls": 6,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 2,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 13502,
+    "input_computed": 2036,
+    "output": 452
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-new-file.json"
+  },
+  {
+   "task": "question",
+   "kind": "chat",
+   "ok": true,
+   "detail": "reply: 'The git checkout -b NAME command creates a new local branch named NAME and switc'",
+   "seconds": 15,
+   "timed_out": false,
+   "turns": 1,
+   "tool_calls": 0,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 1406,
+    "input_computed": 1406,
+    "output": 24
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-question.json"
+  },
+  {
+   "task": "merge",
+   "kind": "coding",
+   "ok": true,
+   "detail": "merged; main has the change",
+   "seconds": 28,
+   "timed_out": false,
+   "turns": 4,
+   "tool_calls": 3,
+   "failed_calls": 1,
+   "repairs": 0,
+   "approvals": {
+    "requested": 1,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 6311,
+    "input_computed": 1640,
+    "output": 170
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-merge.json"
+  },
+  {
+   "task": "ci-fix",
+   "kind": "coding",
+   "ok": true,
+   "detail": "add() fixed, pull request open (ran python3)",
+   "seconds": 101,
+   "timed_out": false,
+   "turns": 12,
+   "tool_calls": 11,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 2,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 25303,
+    "input_computed": 2351,
+    "output": 824
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-ci-fix.json"
+  },
+  {
+   "task": "research",
+   "kind": "research",
+   "ok": true,
+   "detail": "year, designer and link",
+   "seconds": 48,
+   "timed_out": false,
+   "turns": 2,
+   "tool_calls": 1,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 5328,
+    "input_computed": 2836,
+    "output": 93
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-research.json"
+  },
+  {
+   "task": "law",
+   "kind": "law",
+   "ok": true,
+   "detail": "21 days, § 12-4 and link",
+   "seconds": 44,
+   "timed_out": false,
+   "turns": 3,
+   "tool_calls": 1,
+   "failed_calls": 0,
+   "repairs": 1,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 5299,
+    "input_computed": 2085,
+    "output": 284
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-law.json"
+  },
+  {
+   "task": "browser",
+   "kind": "browser",
+   "ok": true,
+   "detail": "Blue Kettle added and its price reported",
+   "seconds": 58,
+   "timed_out": false,
+   "turns": 3,
+   "tool_calls": 2,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 7484,
+    "input_computed": 2716,
+    "output": 203
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-browser.json"
+  },
+  {
+   "task": "html-app",
+   "kind": "coding",
+   "ok": true,
+   "detail": "counter.html made and shown",
+   "seconds": 47,
+   "timed_out": false,
+   "turns": 3,
+   "tool_calls": 3,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 4908,
+    "input_computed": 1763,
+    "output": 380
+   },
+   "otlp": "otlp/qwen3-4b-2507-w1-html-app.json"
+  }
+ ]
+}

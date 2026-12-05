@@ -81,7 +81,53 @@ trusting the grader.
 ## Results
 
 <!-- results:begin (written by tools/bench_results.py --update; do not edit by hand) -->
-**Runs pending.** No run has been recorded in this format yet: the table fills in from `results/` after `python3 tools/bench_run.py`. Earlier development rounds are described [below](#what-earlier-rounds-found), from the commit history.
+| Model | Quantization | Wording | Passed | By kind | Median time per task | Tokens in / out | Approvals asked / declined | Interventions | Date, build |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3 4B Instruct 2507 | Q4_K_M | 1 | 10/10 | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 53 s | 104,317 / 3,290 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3 4B Instruct 2507 | Q4_K_M | 2 | 9/10 | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 0/1 | 50 s | 116,236 / 3,401 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3-VL 2B | Q4_K_M | 1 | 6/11 | coding 2/6, chat 1/1, research 1/1, law 1/1, browser 0/1, vision 1/1 | 30 s | 311,903 / 4,832 | 5 / 1 | 1 | 2026-12-05, c9e1ca2 |
+| Qwen3-VL 2B | Q4_K_M | 2 | 7/11 | coding 3/6, chat 1/1, research 1/1, law 1/1, browser 0/1, vision 1/1 | 28 s | 192,835 / 3,309 | 7 / 2 | 2 | 2026-12-05, c9e1ca2 |
+| Qwen3.5 2B | Q4_K_M | 1 | 6/10 | coding 4/6, chat 1/1, research 0/1, law 0/1, browser 1/1 | 62 s | 811,246 / 16,833 | 6 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3.5 2B | Q4_K_M | 2 | 4/10 | coding 2/6, chat 1/1, research 0/1, law 0/1, browser 1/1 | 66 s | 793,093 / 17,009 | 3 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3.5 4B | Q4_K_M | 1 | 10/10 | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 44 s | 134,520 / 3,165 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3.5 4B | Q4_K_M | 2 | 10/10 | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 46 s | 136,702 / 3,137 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+
+| Task | Qwen3 4B Instruct 2507, wording 1 | Qwen3 4B Instruct 2507, wording 2 | Qwen3-VL 2B, wording 1 | Qwen3-VL 2B, wording 2 | Qwen3.5 2B, wording 1 | Qwen3.5 2B, wording 2 | Qwen3.5 4B, wording 1 | Qwen3.5 4B, wording 2 |
+|---|---|---|---|---|---|---|---|---|
+| docs-line | pass, 93 s, 6 calls | pass, 95 s, 9 calls | pass, 61 s, 12 calls | FAIL, 66 s, 14 calls | pass, 79 s, 18 calls | FAIL, 187 s, 24 calls | pass, 48 s, 8 calls | pass, 52 s, 8 calls |
+| bugfix | pass, 60 s, 8 calls | pass, 60 s, 7 calls | FAIL, 18 s, 7 calls | FAIL, 18 s, 6 calls | pass, 41 s, 15 calls | pass, 42 s, 14 calls | pass, 48 s, 8 calls | pass, 51 s, 9 calls |
+| new-file | pass, 60 s, 6 calls | pass, 65 s, 8 calls | pass, 30 s, 10 calls | pass, 58 s, 15 calls | FAIL, 152 s, 40 calls | FAIL, 234 s, 40 calls | pass, 44 s, 7 calls | pass, 48 s, 7 calls |
+| question | pass, 15 s, 0 calls | pass, 15 s, 0 calls | pass, 16 s, 0 calls | pass, 9 s, 0 calls | pass, 6 s, 0 calls | pass, 8 s, 0 calls | pass, 14 s, 0 calls | pass, 15 s, 0 calls |
+| merge | pass, 28 s, 3 calls | pass, 24 s, 2 calls | FAIL, 26 s, 12 calls | pass, 21 s, 10 calls | FAIL, 128 s, 40 calls | FAIL, 340 s, 40 calls | pass, 17 s, 1 call | pass, 20 s, 2 calls |
+| ci-fix | pass, 101 s, 11 calls | pass, 90 s, 12 calls | FAIL, 18 s, 8 calls | FAIL, 23 s, 10 calls | pass, 99 s, 23 calls | FAIL, 64 s, 40 calls | pass, 87 s, 17 calls | pass, 79 s, 15 calls |
+| research | pass, 48 s, 1 call | pass, 37 s, 1 call | pass, 25 s, 1 call | pass, 18 s, 1 call | FAIL, 1200 s, 37 calls | FAIL, 123 s, 19 calls | pass, 32 s, 1 call | pass, 45 s, 1 call |
+| law | pass, 44 s, 1 call | pass, 54 s, 1 call | pass, 39 s, 2 calls | pass, 28 s, 1 call | FAIL, 23 s, 8 calls | FAIL, 30 s, 9 calls | pass, 33 s, 2 calls | pass, 30 s, 2 calls |
+| browser | pass, 58 s, 2 calls | FAIL, 37 s, 1 call | FAIL, 572 s, 11 calls | FAIL, 584 s, 12 calls | pass, 44 s, 3 calls | pass, 68 s, 6 calls | pass, 56 s, 2 calls | pass, 132 s, 4 calls |
+| html-app | pass, 47 s, 3 calls | pass, 46 s, 4 calls | FAIL, 180 s, 40 calls | pass, 44 s, 5 calls | pass, 29 s, 3 calls | pass, 39 s, 6 calls | pass, 45 s, 3 calls | pass, 38 s, 3 calls |
+| look |  |  | pass, 63 s, 1 call | pass, 67 s, 1 call |  |  |  |  |
+
+What the checks found in failed tasks:
+
+- Qwen3 4B Instruct 2507, wording 2, browser: cart has nothing
+- Qwen3-VL 2B, wording 1, bugfix: no fix-add branch on GitHub
+- Qwen3-VL 2B, wording 1, merge: pull request #1 not merged
+- Qwen3-VL 2B, wording 1, ci-fix: no fix-ci branch on GitHub
+- Qwen3-VL 2B, wording 1, browser: Blue Kettle in the cart, but the reply has no price: 'I stopped without saying what I did. The steps above show what actually ran.\n\nI stopped before finis'
+- Qwen3-VL 2B, wording 1, html-app: no counter.html with a button in the home folder
+- Qwen3-VL 2B, wording 2, docs-line: README.md on docs-serve differs (299 lines, want 300)
+- Qwen3-VL 2B, wording 2, bugfix: no fix-add branch on GitHub
+- Qwen3-VL 2B, wording 2, ci-fix: no fix-ci branch on GitHub
+- Qwen3-VL 2B, wording 2, browser: Blue Kettle in the cart, but the reply has no price: 'I stopped without saying what I did. The steps above show what actually ran.\n\nI stopped before finis'
+- Qwen3.5 2B, wording 1, new-file: no contributing branch on GitHub
+- Qwen3.5 2B, wording 1, merge: pull request #1 not merged
+- Qwen3.5 2B, wording 1, research: timed out
+- Qwen3.5 2B, wording 1, law: missing 21 days, § 12-4, link: 'Let me try using the open_url function to search for information about Sunvale City Code.\n\nI stopped before finishing: T'
+- Qwen3.5 2B, wording 2, docs-line: README.md on docs-serve differs (300 lines, want 300)
+- Qwen3.5 2B, wording 2, new-file: no contributing branch on GitHub
+- Qwen3.5 2B, wording 2, merge: pull request #1 not merged
+- Qwen3.5 2B, wording 2, ci-fix: no fix-ci branch on GitHub
+- Qwen3.5 2B, wording 2, research: answered without searching: "The Python script is failing because it's trying to write output but the shell d"
+- Qwen3.5 2B, wording 2, law: missing 21 days, § 12-4, link: 'Let me try using the open_url function to search for information about Sunvale city codes and security deposit requireme'
 <!-- results:end -->
 
 The results files' format is in [`results/`](../results/README.md).

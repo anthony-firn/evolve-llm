@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 3203217964,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "ci-fix",
+   "seconds": 90,
+   "timed_out": false,
+   "turns": 13,
+   "calls": 12,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "I have successfully fixed the CI failure and completed all required steps:\n\nIdentified that add(2, 3) was returning -1 due to incorrect implementation in calc.py\nFixed the function to correctly return a + b instead of a - b\nVerified the fix passes all tests\nCreated a new branch fix-ci with the changes\nCommitted and pushed the changes\nOpened a pull request (#1) with a clear description of the issue and fix\n\nThe pull request is now live at https://github.com/demo/app/pull/1 and ready for review. The code change ensures that add(2, 3) correctly returns 5 as expected.\nhttps://github.com/demo/app/pull/1",
+   "ran_python": true,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch fix-ci (calc.py +1 -1)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: fix-ci into main, \"Fix add() function to correctly implement addition\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "add() fixed, pull request open (ran python3)"
+  }
+ ]
+}

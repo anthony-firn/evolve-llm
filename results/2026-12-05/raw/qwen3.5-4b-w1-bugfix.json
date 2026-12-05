@@ -1,0 +1,49 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 1,
+ "seed": 976423247,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "coding": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "bugfix",
+   "seconds": 48,
+   "timed_out": false,
+   "turns": 9,
+   "calls": 8,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "Done! I fixed the add() function in calc.py to use + instead of -, committed it on a new branch called fix-add, pushed it, and created pull request #1.",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [
+    [
+     "Push 1 commit to demo/app branch fix-add (calc.py +1 -1)",
+     true
+    ],
+    [
+     "Open a pull request on demo/app: fix-add into main, \"Fix add() function to actually add instead of subtract\"",
+     true
+    ]
+   ],
+   "page_errors": [],
+   "ok": true,
+   "detail": "add() fixed, nothing else touched, pull request open"
+  }
+ ]
+}

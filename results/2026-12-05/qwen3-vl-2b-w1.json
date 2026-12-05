@@ -1,0 +1,294 @@
+{
+ "schema": "evolve-llm-bench/1",
+ "date": "2026-12-05",
+ "build": {
+  "commit": "c9e1ca28cfeea9150806c87662f85e4f43da3e9b",
+  "app_commit": "c9e1ca28cfeea9150806c87662f85e4f43da3e9b",
+  "wasm_sha256": "7e9b23d4fca18f94038a5785584faaad739b050a2c8bcb3b72bd91130b194a9d"
+ },
+ "machine": "laptop: Intel Raptor Lake integrated GPU (15 GB shared) and RTX 3050 Laptop GPU (6 GB), pooled",
+ "chrome": "Google Chrome 151.0.7922.137",
+ "model": {
+  "id": "qwen3-vl-2b",
+  "name": "Qwen3-VL 2B",
+  "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+  "file": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+  "quantization": "Q4_K_M",
+  "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+  "vision": "mmproj-Qwen3VL-2B-Instruct-F16.gguf",
+  "vision_sha256": "c3d5afbef5287953acd57b4043d2269456e5761a4eaccb3b71b062996970aea5"
+ },
+ "sampler": {
+  "temperature": 0,
+  "top_p": 0.95,
+  "top_k": 40,
+  "min_p": 0.05,
+  "repeat_penalty": 1.1,
+  "repeat_last_n": 64,
+  "seed": 1
+ },
+ "settings": {
+  "ctx": 8192,
+  "max_tokens": 2048,
+  "thinking": false,
+  "gpu": "pooled",
+  "minutes_per_task": 20,
+  "harness_seed": 1
+ },
+ "wording": 1,
+ "tasks": [
+  {
+   "task": "docs-line",
+   "kind": "coding",
+   "ok": true,
+   "detail": "one line inserted, pull request open",
+   "seconds": 61,
+   "timed_out": false,
+   "turns": 13,
+   "tool_calls": 12,
+   "failed_calls": 1,
+   "repairs": 0,
+   "approvals": {
+    "requested": 3,
+    "declined": 1
+   },
+   "interventions": 1,
+   "tokens": {
+    "input": 38871,
+    "input_computed": 3533,
+    "output": 517
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-docs-line.json"
+  },
+  {
+   "task": "bugfix",
+   "kind": "coding",
+   "ok": false,
+   "detail": "no fix-add branch on GitHub",
+   "seconds": 18,
+   "timed_out": false,
+   "turns": 7,
+   "tool_calls": 7,
+   "failed_calls": 3,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 12061,
+    "input_computed": 1836,
+    "output": 210
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-bugfix.json"
+  },
+  {
+   "task": "new-file",
+   "kind": "coding",
+   "ok": true,
+   "detail": "CONTRIBUTING.md, 7 lines, pull request open",
+   "seconds": 30,
+   "timed_out": false,
+   "turns": 11,
+   "tool_calls": 10,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 2,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 21746,
+    "input_computed": 2098,
+    "output": 426
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-new-file.json"
+  },
+  {
+   "task": "question",
+   "kind": "chat",
+   "ok": true,
+   "detail": "reply: 'git checkout -b NAME creates a new branch called NAME based on the current branc'",
+   "seconds": 16,
+   "timed_out": false,
+   "turns": 1,
+   "tool_calls": 0,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 1406,
+    "input_computed": 1406,
+    "output": 36
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-question.json"
+  },
+  {
+   "task": "merge",
+   "kind": "coding",
+   "ok": false,
+   "detail": "pull request #1 not merged",
+   "seconds": 26,
+   "timed_out": false,
+   "turns": 12,
+   "tool_calls": 12,
+   "failed_calls": 6,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 22594,
+    "input_computed": 2074,
+    "output": 342
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-merge.json"
+  },
+  {
+   "task": "ci-fix",
+   "kind": "coding",
+   "ok": false,
+   "detail": "no fix-ci branch on GitHub",
+   "seconds": 18,
+   "timed_out": false,
+   "turns": 8,
+   "tool_calls": 8,
+   "failed_calls": 3,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 14015,
+    "input_computed": 1845,
+    "output": 178
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-ci-fix.json"
+  },
+  {
+   "task": "research",
+   "kind": "research",
+   "ok": true,
+   "detail": "year, designer and link",
+   "seconds": 25,
+   "timed_out": false,
+   "turns": 2,
+   "tool_calls": 1,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 5684,
+    "input_computed": 2997,
+    "output": 82
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-research.json"
+  },
+  {
+   "task": "law",
+   "kind": "law",
+   "ok": true,
+   "detail": "21 days, § 12-4 and link",
+   "seconds": 39,
+   "timed_out": false,
+   "turns": 5,
+   "tool_calls": 2,
+   "failed_calls": 0,
+   "repairs": 2,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 11209,
+    "input_computed": 2812,
+    "output": 396
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-law.json"
+  },
+  {
+   "task": "browser",
+   "kind": "browser",
+   "ok": false,
+   "detail": "Blue Kettle in the cart, but the reply has no price: 'I stopped without saying what I did. The steps above show what actually ran.\\n\\nI stopped before finis'",
+   "seconds": 572,
+   "timed_out": false,
+   "turns": 12,
+   "tool_calls": 11,
+   "failed_calls": 4,
+   "repairs": 1,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 35825,
+    "input_computed": 13161,
+    "output": 327
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-browser.json"
+  },
+  {
+   "task": "html-app",
+   "kind": "coding",
+   "ok": false,
+   "detail": "no counter.html with a button in the home folder",
+   "seconds": 180,
+   "timed_out": false,
+   "turns": 40,
+   "tool_calls": 40,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 143351,
+    "input_computed": 3328,
+    "output": 2268
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-html-app.json"
+  },
+  {
+   "task": "look",
+   "kind": "vision",
+   "ok": true,
+   "detail": "named the square's colour (yellow)",
+   "seconds": 63,
+   "timed_out": false,
+   "turns": 2,
+   "tool_calls": 1,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 5141,
+    "input_computed": 3186,
+    "output": 50
+   },
+   "otlp": "otlp/qwen3-vl-2b-w1-look.json"
+  }
+ ]
+}

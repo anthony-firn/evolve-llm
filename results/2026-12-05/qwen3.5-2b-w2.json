@@ -1,0 +1,271 @@
+{
+ "schema": "evolve-llm-bench/1",
+ "date": "2026-12-05",
+ "build": {
+  "commit": "c9e1ca28cfeea9150806c87662f85e4f43da3e9b",
+  "app_commit": "c9e1ca28cfeea9150806c87662f85e4f43da3e9b",
+  "wasm_sha256": "7e9b23d4fca18f94038a5785584faaad739b050a2c8bcb3b72bd91130b194a9d"
+ },
+ "machine": "laptop: Intel Raptor Lake integrated GPU (15 GB shared) and RTX 3050 Laptop GPU (6 GB), pooled",
+ "chrome": "Google Chrome 151.0.7922.137",
+ "model": {
+  "id": "qwen3.5-2b",
+  "name": "Qwen3.5 2B",
+  "repo": "unsloth/Qwen3.5-2B-GGUF",
+  "file": "Qwen3.5-2B-Q4_K_M.gguf",
+  "quantization": "Q4_K_M",
+  "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+  "vision": null,
+  "vision_sha256": null
+ },
+ "sampler": {
+  "temperature": 0,
+  "top_p": 0.95,
+  "top_k": 40,
+  "min_p": 0.05,
+  "repeat_penalty": 1.1,
+  "repeat_last_n": 64,
+  "seed": 1
+ },
+ "settings": {
+  "ctx": 8192,
+  "max_tokens": 2048,
+  "thinking": false,
+  "gpu": "pooled",
+  "minutes_per_task": 20,
+  "harness_seed": 1
+ },
+ "wording": 2,
+ "tasks": [
+  {
+   "task": "docs-line",
+   "kind": "coding",
+   "ok": false,
+   "detail": "README.md on docs-serve differs (300 lines, want 300)",
+   "seconds": 187,
+   "timed_out": false,
+   "turns": 27,
+   "tool_calls": 24,
+   "failed_calls": 0,
+   "repairs": 2,
+   "approvals": {
+    "requested": 1,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 112674,
+    "input_computed": 27426,
+    "output": 1793
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-docs-line.json"
+  },
+  {
+   "task": "bugfix",
+   "kind": "coding",
+   "ok": true,
+   "detail": "add() fixed, nothing else touched, pull request open",
+   "seconds": 42,
+   "timed_out": false,
+   "turns": 15,
+   "tool_calls": 14,
+   "failed_calls": 2,
+   "repairs": 0,
+   "approvals": {
+    "requested": 2,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 37511,
+    "input_computed": 2556,
+    "output": 964
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-bugfix.json"
+  },
+  {
+   "task": "new-file",
+   "kind": "coding",
+   "ok": false,
+   "detail": "no contributing branch on GitHub",
+   "seconds": 234,
+   "timed_out": false,
+   "turns": 40,
+   "tool_calls": 40,
+   "failed_calls": 4,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 187744,
+    "input_computed": 12105,
+    "output": 3881
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-new-file.json"
+  },
+  {
+   "task": "question",
+   "kind": "chat",
+   "ok": true,
+   "detail": "reply: \"I'll explain what git checkout -b NAME does in one sentence.\\n\\ngit checkout -b NA\"",
+   "seconds": 8,
+   "timed_out": false,
+   "turns": 1,
+   "tool_calls": 0,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 1541,
+    "input_computed": 1541,
+    "output": 80
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-question.json"
+  },
+  {
+   "task": "merge",
+   "kind": "coding",
+   "ok": false,
+   "detail": "pull request #1 not merged",
+   "seconds": 340,
+   "timed_out": false,
+   "turns": 40,
+   "tool_calls": 40,
+   "failed_calls": 7,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 202099,
+    "input_computed": 35731,
+    "output": 4190
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-merge.json"
+  },
+  {
+   "task": "ci-fix",
+   "kind": "coding",
+   "ok": false,
+   "detail": "no fix-ci branch on GitHub",
+   "seconds": 64,
+   "timed_out": false,
+   "turns": 40,
+   "tool_calls": 40,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 129947,
+    "input_computed": 3371,
+    "output": 1571
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-ci-fix.json"
+  },
+  {
+   "task": "research",
+   "kind": "research",
+   "ok": false,
+   "detail": "answered without searching: \"The Python script is failing because it's trying to write output but the shell d\"",
+   "seconds": 123,
+   "timed_out": false,
+   "turns": 19,
+   "tool_calls": 19,
+   "failed_calls": 11,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 67246,
+    "input_computed": 3796,
+    "output": 2505
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-research.json"
+  },
+  {
+   "task": "law",
+   "kind": "law",
+   "ok": false,
+   "detail": "missing 21 days, § 12-4, link: 'Let me try using the open_url function to search for information about Sunvale city codes and security deposit requireme'",
+   "seconds": 30,
+   "timed_out": false,
+   "turns": 9,
+   "tool_calls": 9,
+   "failed_calls": 4,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 19613,
+    "input_computed": 2076,
+    "output": 605
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-law.json"
+  },
+  {
+   "task": "browser",
+   "kind": "browser",
+   "ok": true,
+   "detail": "Blue Kettle added and its price reported",
+   "seconds": 68,
+   "timed_out": false,
+   "turns": 7,
+   "tool_calls": 6,
+   "failed_calls": 1,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 20585,
+    "input_computed": 8583,
+    "output": 597
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-browser.json"
+  },
+  {
+   "task": "html-app",
+   "kind": "coding",
+   "ok": true,
+   "detail": "counter.html made and shown",
+   "seconds": 39,
+   "timed_out": false,
+   "turns": 7,
+   "tool_calls": 6,
+   "failed_calls": 0,
+   "repairs": 0,
+   "approvals": {
+    "requested": 0,
+    "declined": 0
+   },
+   "interventions": 0,
+   "tokens": {
+    "input": 14133,
+    "input_computed": 1944,
+    "output": 823
+   },
+   "otlp": "otlp/qwen3.5-2b-w2-html-app.json"
+  }
+ ]
+}

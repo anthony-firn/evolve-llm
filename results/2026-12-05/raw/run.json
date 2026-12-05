@@ -1,0 +1,26 @@
+{
+ "date": "2026-12-05",
+ "dry_run": false,
+ "build": {
+  "commit": "c9e1ca28cfeea9150806c87662f85e4f43da3e9b",
+  "app_commit": "c9e1ca28cfeea9150806c87662f85e4f43da3e9b",
+  "wasm_sha256": "7e9b23d4fca18f94038a5785584faaad739b050a2c8bcb3b72bd91130b194a9d"
+ },
+ "sampler": {
+  "temperature": 0,
+  "top_p": 0.95,
+  "top_k": 40,
+  "min_p": 0.05,
+  "repeat_penalty": 1.1,
+  "repeat_last_n": 64,
+  "seed": 1
+ },
+ "chrome": "Google Chrome 151.0.7922.137",
+ "settings": {
+  "machine": "laptop: Intel Raptor Lake integrated GPU (15 GB shared) and RTX 3050 Laptop GPU (6 GB), pooled",
+  "gpu": "pooled",
+  "ctx": 8192,
+  "minutes_per_task": 20,
+  "harness_seed": 1
+ }
+}

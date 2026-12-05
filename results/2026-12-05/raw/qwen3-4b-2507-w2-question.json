@@ -1,0 +1,40 @@
+{
+ "model": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+ "gpu": "pooled",
+ "wording": 2,
+ "seed": 3203217964,
+ "settings": {
+  "temperature": 0,
+  "maxTokens": 2048,
+  "ctx": 8192,
+  "thinking": false,
+  "gpuMemory": "auto",
+  "autonomy": 1,
+  "gpu": "high-performance",
+  "poolGpus": true
+ },
+ "kinds": {
+  "chat": [
+   1,
+   1
+  ]
+ },
+ "rows": [
+  {
+   "task": "question",
+   "seconds": 15,
+   "timed_out": false,
+   "turns": 1,
+   "calls": 0,
+   "failed": 0,
+   "repairs": 0,
+   "reply": "The command git checkout -b NAME creates a new local branch named NAME and switches the working directory to that branch.",
+   "ran_python": false,
+   "web_calls": 0,
+   "questions": [],
+   "page_errors": [],
+   "ok": true,
+   "detail": "reply: 'The command git checkout -b NAME creates a new local branch named NAME and switc'"
+  }
+ ]
+}
