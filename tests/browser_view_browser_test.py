@@ -35,6 +35,11 @@ def free_port():
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
+    user_agents = set()
+
+    def log_request(self, *args):
+        Quiet.user_agents.add(self.headers.get("User-Agent"))
+
     def log_message(self, *args):
         pass
 
@@ -152,26 +157,20 @@ def check(runtime):
                 browser.close()
                 return
 
-            # Profile controls restart the actual WASM worker and reload the page.
+            # The real WASM engine names itself, and only itself, to pages.
             client_call(page, "b.ready")
             client_call(page, "b.navigate('about:blank')")
             client_call(page, "b.waitForIdle()")
-            page.locator('.browser-relay').click()
-            page.get_by_label('User-agent profile', exact=True).select_option('firefox-esr')
-            page.get_by_label('TLS profile', exact=True).select_option('firefox-order')
-            page.get_by_role('button', name='Apply profiles and reload').click()
-            page.wait_for_selector('.browser-relay-settings', state='hidden', timeout=60000)
-            client_call(page, "b.waitForIdle()")
-            assert 'Firefox/153.0' in client_call(page, "b.evaluate('navigator.userAgent')")
-            assert client_call(page, "b.evaluate('typeof navigator.userAgentData')") == '\"undefined\"'
+            ua = json.loads(client_call(page, "b.evaluate('navigator.userAgent')"))
+            assert ua.startswith('Mozilla/5.0 (X11; Linux x86_64) EvolveBrowser/'), ua
+            assert not any(other in ua for other in ('Chrome', 'Firefox', 'Safari', 'Gecko')), ua
+            assert client_call(page, "b.evaluate('navigator.vendor')") == '\"\"'
             assert page.locator('.browser-canvas').count() == 1
             page.set_viewport_size({'width': 390, 'height': 850})
             page.locator('.browser-relay').click()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            page.get_by_label('User-agent profile', exact=True).select_option('legacy')
-            page.get_by_label('TLS profile', exact=True).select_option('default')
-            page.get_by_role('button', name='Apply profiles and reload').click()
-            page.wait_for_selector('.browser-relay-settings', state='hidden', timeout=60000)
+            assert page.locator('.browser-relay-settings select').count() == 0
+            page.locator('.browser-relay').click()
             page.set_viewport_size({'width': 1440, 'height': 850})
             assert not errors, errors
 
@@ -191,6 +190,8 @@ def check(runtime):
             page.locator(".browser-address-input").press("Enter")
             page.wait_for_function("async()=>{const m=await import('./browser-session.mjs');return m.getBrowser().state.title==='Fixture start'}", timeout=60000)
             client_call(page, "b.waitForIdle(10000)")
+            # The site sees the same identity as page script.
+            assert Quiet.user_agents == {ua}, Quiet.user_agents
             # A solid-color canvas compresses to a tiny PNG; rendered text and borders do not.
             assert len(page.locator(".browser-canvas").screenshot()) > 4000, "the canvas looks blank"
 

@@ -187,27 +187,19 @@ enum ExchangeError {
 
 pub struct Client {
     route: RefCell<Route>,
-    tls: std::cell::RefCell<Arc<rustls::ClientConfig>>,
+    tls: Arc<rustls::ClientConfig>,
     pub jar: RefCell<cookie_store::CookieStore>,
     pool: RefCell<HashMap<String, Vec<Conn>>>,
     active: RefCell<HashMap<String, usize>>,
     /// Per host: (priority, arrival, waker); lowest priority value is served first, FIFO within.
     waiters: RefCell<HashMap<String, Vec<(u8, u64, Waker)>>>,
     seq: Cell<u64>,
-    pub user_agent: RefCell<String>,
     pub accept_language: RefCell<String>,
     pub cookies_changed: Cell<bool>,
     pub log: RefCell<Vec<LogEntry>>,
 }
 
-
 impl Client {
-    pub fn set_tls_profile(&self, profile: &str) -> Result<(), &'static str> {
-        *self.tls.borrow_mut() = super::tls::config(profile)?;
-        self.pool.borrow_mut().clear();
-        Ok(())
-    }
-
     pub fn new(relay_url: &str, cookies_json: Option<&str>) -> Self {
         let psl = Some(policy::suffix_list().clone());
         let jar = cookies_json
@@ -216,13 +208,12 @@ impl Client {
             .unwrap_or_else(|| cookie_store::CookieStore::new_with_public_suffix(psl));
         Client {
             route: RefCell::new(Route::new(relay_url)),
-            tls: RefCell::new(super::tls::config("default").expect("default TLS profile")),
+            tls: super::tls::config(),
             jar: RefCell::new(jar),
             pool: RefCell::default(),
             active: RefCell::default(),
             waiters: RefCell::default(),
             seq: Cell::new(0),
-            user_agent: RefCell::new(crate::identity::Identity::default().user_agent().into()),
             accept_language: RefCell::new("en-US,en;q=0.9".into()),
             cookies_changed: Cell::new(false),
             log: RefCell::default(),
@@ -430,7 +421,7 @@ impl Client {
     fn request_headers(&self, req: &FetchRequest, cookie: Option<String>, cors_origin: Option<&str>) -> Vec<(String, String)> {
         let mut headers: Vec<(String, String)> = Vec::new();
         let has = |name: &str| req.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name));
-        headers.push(("User-Agent".into(), self.user_agent.borrow().clone()));
+        headers.push(("User-Agent".into(), crate::identity::USER_AGENT.into()));
         if !has("accept") {
             let accept = match req.dest {
                 "document" => "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -554,8 +545,7 @@ impl Client {
             Route::Wisp(m) => Stream::Wisp(m.connect(host, port).await?),
         };
         let io = if tls {
-            let config = self.tls.borrow().clone();
-            match with_timeout(TlsConn::connect(stream, host, config), 20_000).await {
+            match with_timeout(TlsConn::connect(stream, host, self.tls.clone()), 20_000).await {
                 Some(r) => Io::Tls(Box::new(r?)),
                 None => return Err(format!("The TLS handshake with {host} timed out")),
             }

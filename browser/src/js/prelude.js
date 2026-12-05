@@ -1667,14 +1667,14 @@
     back() { H.history(2, '-1', ''); }, forward() { H.history(2, '1', ''); }, go(n = 0) { H.history(2, String(n | 0), ''); },
   };
   const navigator = {
-    userAgent: UA, appVersion: identity.appVersion, appName: 'Netscape', appCodeName: 'Mozilla', product: 'Gecko', productSub: '20030107', vendor: identity.vendor, vendorSub: '',
+    userAgent: UA, appVersion: identity.appVersion, appName: 'Netscape', appCodeName: 'Mozilla', product: 'Gecko', productSub: '20030107', vendor: '', vendorSub: '',
     platform: 'Linux x86_64', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, doNotTrack: null, hardwareConcurrency: 4, deviceMemory: 8, maxTouchPoints: 0,
     webdriver: false, pdfViewerEnabled: false, plugins: Object.assign([], { item() { return null; }, namedItem() { return null; }, refresh() {} }), mimeTypes: Object.assign([], { item() { return null; }, namedItem() { return null; } }),
     javaEnabled: () => false, sendBeacon(url, data) { const h = new Headers(); const b = bodyToHost(data == null ? null : data, h); const l = []; h.forEach((v, k) => l.push([k, v])); H.fetch(fetchSeq++, 'POST', new URL(String(url), document.baseURI).href, l, b, 'include', 'follow'); return true; },
     vibrate: () => false, share: () => Promise.reject(new DOMException('Share is not supported', 'NotAllowedError')), canShare: () => false,
     clipboard: { writeText: (t) => { H.dialog('clipboard', String(t)); return Promise.resolve(); }, readText: () => Promise.reject(new DOMException('Clipboard read is not allowed', 'NotAllowedError')), write: () => Promise.resolve(), read: () => Promise.resolve([]) },
     permissions: { query: (p) => Promise.resolve({ name: p && p.name, state: 'prompt', onchange: null, addEventListener() {}, removeEventListener() {} }) },
-    userAgentData: { brands: [{ brand: 'Chromium', version: '131' }, { brand: 'Not_A Brand', version: '24' }], mobile: false, platform: 'Linux', getHighEntropyValues: () => Promise.resolve({ platform: 'Linux', architecture: 'x86', bitness: '64', model: '', platformVersion: '', uaFullVersion: '131.0.0.0', fullVersionList: [] }), toJSON() { return { brands: this.brands, mobile: false, platform: 'Linux' }; } },
+    userAgentData: { brands: [{ brand: 'EvolveBrowser', version: identity.majorVersion }], mobile: false, platform: 'Linux', getHighEntropyValues() { return Promise.resolve({ brands: this.brands, mobile: false, platform: 'Linux', architecture: 'x86', bitness: '64', model: '', platformVersion: '', uaFullVersion: identity.version, fullVersionList: [{ brand: 'EvolveBrowser', version: identity.version }] }); }, toJSON() { return { brands: this.brands, mobile: false, platform: 'Linux' }; } },
     connection: { effectiveType: '4g', downlink: 10, rtt: 50, saveData: false, type: 'wifi', addEventListener() {}, removeEventListener() {} },
     geolocation: { getCurrentPosition: (ok, err) => err && setTimeout(() => err({ code: 1, message: 'User denied Geolocation' }), 0), watchPosition: () => 0, clearWatch() {} },
     mediaDevices: undefined, serviceWorker: undefined, storage: { estimate: () => Promise.resolve({ quota: 5242880, usage: 0 }), persist: () => Promise.resolve(false), persisted: () => Promise.resolve(false) },
@@ -1682,11 +1682,6 @@
     getGamepads: () => [], requestMediaKeySystemAccess: () => Promise.reject(new DOMException('Not supported', 'NotSupportedError')),
     registerProtocolHandler() {}, getBattery: () => Promise.resolve({ charging: true, level: 1, chargingTime: 0, dischargingTime: Infinity, addEventListener() {} }),
   };
-  if (!identity.chromium) {
-    delete navigator.userAgentData;
-    delete navigator.deviceMemory;
-    delete navigator.connection;
-  }
   const screen = {
     get width() { return Math.max(H.viewport()[0], 1280); }, get height() { return Math.max(H.viewport()[1], 800); }, get availWidth() { return this.width; }, get availHeight() { return this.height; },
     availLeft: 0, availTop: 0, colorDepth: 24, pixelDepth: 24, isExtended: false,

@@ -192,8 +192,10 @@ with an empty identifier. It uses a temporary Chrome profile and never supplies 
 Passing this test establishes UI compatibility, not authenticated sign-in or Google approval of
 this client. Google can still reject an embedded browser or a Tor exit during authentication.
 The modern Google page rendered and responded to empty-field validation in 17.2 seconds in the
-2026-11-19 UTC run. No Google-specific CSS override or new browser-identity spoof was needed:
-the fixes are the parser's scripting flag, ordered dynamic scripts and constructed stylesheets.
+2026-11-19 UTC run. No Google-specific CSS override or user-agent change was needed: the fixes
+are the parser's scripting flag, ordered dynamic scripts and constructed stylesheets. That run
+used the engine's earlier default user-agent, which carried a Chrome compatibility token; with
+the current identity (below) Google may serve a different page, so results can differ.
 
 **Google account authentication is currently unsupported in this panel.** A later nonempty
 identifier test reproduced a stalled modern form. Google's basic form completed the identifier
@@ -205,62 +207,30 @@ It starts a separate sign-in in the visitor's regular browser, retaining only th
 language and return destination. It does not copy panel session tokens or sign the panel in,
 and it does not rewrite OAuth grant URLs or account challenges.
 
-## User-agent and TLS experiments
+## How the engine identifies itself
 
-Open the route button (Tor/Relay) and use **Compatibility experiments**. The user-agent
-profiles are the existing Chrome 131 + Evolve identity (default), plain Chrome 131,
-Firefox ESR 153, Firefox 160 and EvolveBrowser only. Firefox version labels were checked
-against [Mozilla's release data](https://product-details.mozilla.org/1.0/firefox_versions.json)
-on 2026-11-19. The HTTP User-Agent and `navigator.userAgent` use the same profile;
-Firefox profiles also omit Chromium client hints, deviceMemory and navigator.connection.
-These are content-negotiation experiments, not implementations of those browsers.
+The engine names itself and no other browser. The HTTP `User-Agent` header and
+`navigator.userAgent` are the same string:
 
-**Apply profiles and reload** restarts only this panel and reloads its current URL. Cookies
-and localStorage survive; page state, history and sessionStorage do not. Defaults remain
-unchanged. The same controls are available with `BrowserClient.setProfiles(identity, tls)`.
-
-The `firefox-order` TLS experiment orders only the AEAD suites our existing rustls/ring stack
-supports according to [NSS's preference list](https://github.com/nss-dev/nss/blob/master/lib/ssl/ssl3con.c).
-It retains certificate and hostname verification, TLS 1.2/1.3 and HTTP/1.1. It does **not**
-match Firefox's complete ClientHello: extension ordering, key shares, ECH, certificate
-compression and resumption differ, and HTTP/2 is not implemented. We do not advertise h2
-without an HTTP/2 implementation. rustls does not expose general browser fingerprint
-emulation through its standard configuration API.
-
-The opt-in comparison below records real TLS fingerprints and submits only a synthetic
-nonexistent identifier to Google's modern and basic forms. It never enters a real account,
-password or verification code. Real-account acceptance is a separate, unverified question.
-The diagnostic service receives the request's Tor exit address and user-agent; saved results
-omit IPs, cookies and Google session URLs.
-
-```sh
-python3 -B tests/browser_identity_live_test.py --runtime web --output /tmp/browser-identities.json
+```text
+Mozilla/5.0 (X11; Linux x86_64) EvolveBrowser/0.1.0
 ```
 
-The 2026-11-19 run used fresh browser profiles over Tor and a synthetic `example.invalid`
-identifier. Every basic-form run returned account-not-found. Modern-form observations:
+`Mozilla/5.0` and the platform token are the generic prefix nearly every browser sends; the
+version is the `evolve-browser` crate's. There is no Chrome, Firefox, Safari or WebKit product
+token, `navigator.vendor` is empty, and `navigator.userAgentData` lists one brand,
+`EvolveBrowser`. There is no setting to change this, and the engine does not impersonate another
+browser even where a site would then serve a fuller page (see [Limits](#limits)).
 
-| Identity | TLS | Modern form |
-| --- | --- | --- |
-| Existing Chrome + Evolve | Default | Stalled for 15 seconds after Next |
-| Firefox ESR 153 | Default | Stalled for 15 seconds after Next |
-| Firefox 160 | Default | Form-load timeout |
-| Plain Chrome 131 | Default | Stalled for 15 seconds after Next |
-| EvolveBrowser only | Default | Stalled for 15 seconds after Next |
-| Firefox ESR 153 | NSS cipher order | Stalled for 15 seconds after Next |
+TLS is rustls with the Mozilla root store (`webpki-roots`), TLS 1.2/1.3, and certificate and
+hostname verification always on; an in-memory handshake test checks that an untrusted
+certificate is rejected. Only HTTP/1.1 is implemented, so `h2` is not advertised.
 
-The external TLS diagnostic confirmed the NSS cipher ordering on the wire and matching HTTP
-and JavaScript UA strings. All engine cases negotiated HTTP/1.1; installed Chrome negotiated
-HTTP/2 and had a different ClientHello. The native Chrome baseline used a direct connection,
-and Tor exit addresses were not held constant across engine cases, so this is exploratory
-evidence, not an isolated study of Google's checks. No profile demonstrated authentication.
-The live bad-certificate endpoint was unreachable through the test Tor exit; an in-memory
-client/server handshake test verifies that both TLS profiles reject an untrusted certificate.
-
-Google's [browser requirements](https://developers.googleblog.com/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/)
-require a clear browser identity and prohibit using another browser's user-agent on its
-account host. Experimental UA results do not establish support or make this panel a supported
-Google authentication client.
+Google account sign-in is unsupported in this panel (above). Google's
+[browser requirements](https://developers.googleblog.com/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/)
+ask that a browser identify itself clearly and not use another browser's user-agent; the engine
+meets both. They also exclude embedded browsers and browsers with automation features, and this
+panel is both. The engine makes no attempt to pass any service's automated-traffic checks.
 
 ## Limits
 
@@ -277,9 +247,12 @@ Google authentication client.
 - **HTTP/1.1 only**, six connections per host, with stylesheets and documents first. Pages with
   hundreds of scripts load slowly, more so over Tor, where each connection is a Tor stream with
   its own TLS handshake; HTTP/2 would help.
-- **Sign-in limits:** sites with bot checks (Google, Cloudflare challenges, Reddit) may refuse the
-  engine's TLS fingerprint or the relay's IP address. Passkeys and your real browser's password
-  manager do not reach pages inside the engine.
+- **Sign-in limits:** sites that screen automated traffic (Google, Cloudflare challenges, Reddit)
+  may not accept this engine or a Tor exit or relay address, and the engine makes no attempt to
+  pass such checks. Passkeys and your real browser's password manager do not reach pages inside
+  the engine.
+- **Unrecognized browser:** because the user-agent names only EvolveBrowser, some sites serve a
+  basic page or say the browser is unsupported.
 - **Rendering:** Blitz 0.3 is a beta. Some whitespace between inline elements collapses, icon
   spacing in flex layouts can differ, and there is no printing.
 - **Size:** the engine is 21.0 MB of WebAssembly after `wasm-opt`, plus 8.6 MB of fonts, both
