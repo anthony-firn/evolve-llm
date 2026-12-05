@@ -337,9 +337,14 @@ def main():
     ap.add_argument("--minutes", type=float, default=20, help="per task")
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--wording", type=int, choices=[1, 2], default=1, help="2: the tasks said another way")
+    ap.add_argument("--trace", type=Path, default=None, help="keep the app's trace in this file (default: a temporary file)")
+    ap.add_argument("--seed", type=int, default=None, help="seeds the harness's own choices (the look task's colour); the model's agent turns are greedy")
     a = ap.parse_args()
     a.tasks = a.tasks or ",".join(t for t in TASKS if a.vision or not NEEDS.get(t, {}).get("vision"))
-    trace = Path(tempfile.mkstemp(suffix=".jsonl")[1])
+    if a.seed is not None:
+        random.seed(a.seed)
+    trace = a.trace or Path(tempfile.mkstemp(suffix=".jsonl")[1])
+    trace.write_text("")
     gh.Handler.trace_file = str(trace)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *x, **k: gh.Handler(*x, directory=str(a.runtime), **k))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -435,7 +440,8 @@ def main():
     print(f"\n{a.model.name} ({a.gpu}): {passed}/{len(rows)} tasks, {sum(r['seconds'] for r in rows)}s in all")
     print("by kind: " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in sorted(kinds.items())))
     if a.out:
-        a.out.write_text(json.dumps({"model": a.model.name, "gpu": a.gpu, "wording": a.wording, "kinds": kinds, "rows": rows}, indent=1))
+        a.out.write_text(json.dumps({"model": a.model.name, "gpu": a.gpu, "wording": a.wording, "seed": a.seed,
+                                     "settings": {k: v for k, v in settings.items() if k != "githubToken"}, "kinds": kinds, "rows": rows}, indent=1))
 
 
 if __name__ == "__main__":

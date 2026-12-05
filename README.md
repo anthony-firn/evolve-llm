@@ -13,6 +13,11 @@ GGUF files, single or split. It is tested in Chrome on Linux with NVIDIA and Int
 against reference implementations (see [Verification](#verification)). The largest models it
 reads (DeepSeek V3.1, Kimi K2, Kimi K3.1 Pro) have not been run end to end yet; see [Limits](#limits).
 
+**Agent benchmark:** eleven fixed tasks (coding against a fake GitHub, research, law, browsing
+and vision), each in two wordings. The end state decides pass or fail, the app's trace supplies
+the counts, and each run exports as OpenTelemetry. See [docs/benchmark.md](docs/benchmark.md);
+results are pending their first recorded run.
+
 ## One chat that can also do things
 
 The page is a chat and a list of conversations, nothing more: the app chooses and downloads the
@@ -300,6 +305,8 @@ python3 tools/build_vm.py && python3 tests/vm_browser_test.py                   
 python3 tests/vm_terminal_browser_test.py                                                   # its terminal, typed into
 python3 tests/vm_github_browser_test.py && python3 tests/vm_pi_browser_test.py               # git, gh and Pi, fake GitHub
 python3 tests/chat_github_real_model_test.py --runtime dist model.gguf                     # a real model in the chat: clone to merge
+python3 tools/bench_run.py [--dry-run]                                                      # the agent benchmark (docs/benchmark.md)
+python3 tests/bench_tools_test.py                                                           # its tools: OTLP export, results, dry run
 ```
 
 GPU and model tests look for GGUF files in `$EVOLVE_LLM_MODELS` (default

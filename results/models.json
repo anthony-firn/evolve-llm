@@ -1,0 +1,14 @@
+{
+  "machine": "laptop: Intel Raptor Lake integrated GPU (15 GB shared) and RTX 3050 Laptop GPU (6 GB), pooled",
+  "gpu": "pooled",
+  "ctx": 8192,
+  "minutes_per_task": 20,
+  "harness_seed": 1,
+  "wordings": [1, 2],
+  "models": [
+    {"id": "qwen3.5-4b"},
+    {"id": "qwen3-4b-2507"},
+    {"id": "qwen3.5-2b"},
+    {"id": "qwen3-vl-2b"}
+  ]
+}

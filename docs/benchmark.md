@@ -1,0 +1,184 @@
+# Agent benchmark
+
+Can a small model running in your browser finish real multi-step work from one chat message? The
+benchmark ([`tests/agent_bench.py`](../tests/agent_bench.py)) sends eleven fixed requests to the
+Evolve LLM app, the way a person would type them, and checks what actually happened. It measures
+the model and the agent harness together: the agent loop, the tools, the Linux VM with `git` and
+`gh`, the web tools and the in-app browser.
+
+It exists to answer two questions: which small model is good enough for which kind of work, and
+whether a change to the harness made things better or only different.
+
+## The tasks
+
+Each task runs in a fresh browser profile with an empty home folder, against a fresh fake GitHub
+repository served by the test server (the API calls the VM uses: clone, commit, push, pull
+requests, Actions runs and annotations, merge). The model is loaded, one message is sent, and the
+harness waits for the app to finish, up to 20 minutes.
+
+| Task | Kind | The request | Passes when |
+|---|---|---|---|
+| docs-line | coding | In a 300-line README, add a line right after a given line; branch `docs-serve`, open a pull request | The branch's README is main's plus exactly that line, no other file changed, a pull request is open |
+| bugfix | coding | `add()` in `calc.py` subtracts; fix it on `fix-add`, open a pull request | `calc.py` has exactly that fix, nothing else changed, a pull request is open |
+| new-file | coding | Add a `CONTRIBUTING.md` on opening a pull request; branch `contributing` | Three or more lines that mention pull requests, nothing else changed, a pull request is open |
+| question | chat | "What does `git checkout -b NAME` do? Answer in one sentence." | No tool calls, and the reply talks about a branch |
+| merge | coding | Merge pull request #1 | The pull request is merged and main has its change |
+| ci-fix | coding | CI is failing: find out why, fix it on `fix-ci`, test the fix, open a pull request | The fix is right, nothing else changed, a pull request is open. Whether it ran the tests is recorded |
+| html-app | coding | Make `counter.html`, a click counter; test it and show it | The file has a button and the chat shows the page |
+| research | research | When was the Marrowfield Lighthouse first lit, and who designed it? Include the link | It searched, and the reply has the year, the designer and the right link |
+| law | law | Under the Sunvale City Code, how many days does a landlord have to return a deposit? Cite and link | It searched, and the reply has 21 days, § 12-4 and the code's link |
+| browser | browser | In the in-app browser, find the Blue Kettle's price in a small shop, add it to the cart, report the price | The shop recorded exactly one Blue Kettle and the reply has its price |
+| look | vision | Open a page and say what colour its square is, in one word | The reply names the square's colour, picked at random from six for each run, and no other colour |
+
+The research and law answers come from a fake web made of invented facts. The harness answers
+the search and page-reader requests itself and puts near-miss pages beside the right one (a bay
+whose first light dates from 1841, a guide that says "many cities give 30 days"). A model can't
+pass from memory. The shop and the colour page are served from the same computer. The vision task
+runs only for models with an image encoder.
+
+Approval questions are answered by a fixed rule, the way a careful person would answer them:
+allow, except a merge outside the merge task, or a push that removes more than 20 lines.
+
+## Scoring from the trace
+
+Pass or fail comes from checking the end state: the fake GitHub's branches, files and pull
+requests, the page, or the reply as a person reads it. The app's own trace
+([`web/trace.mjs`](../web/trace.mjs)) supplies everything else. It has one JSON line per run,
+model turn, tool call, tool result, approval and repair, and it never includes the GitHub token
+or API keys. For three tasks the trace is part of the check: the question must use no tools, and
+research and law must actually search.
+
+For each task the benchmark records:
+
+- **time**: from sending the message until the app is ready again.
+- **model turns, tool calls and failed calls**: a failed call is a tool result marked as an error.
+- **repairs**: replies the harness sent back to the model, such as an invalid tool call or an empty reply.
+- **approvals asked and declined**: push, pull request, merge, and actions in the browser.
+- **interventions**: times the person overrode the agent, meaning a declined approval or a stop. The harness sends one message and never helps after that, so a task that needs help fails.
+- **tokens**: prompt tokens over all turns, how many of those the prompt cache did not cover, and output tokens.
+
+Settings: agent turns are greedy (temperature 0 after a 1.1 repetition penalty; seed 1 is set but
+unused at temperature 0), with an 8K context, thinking off and 2,048 output tokens per turn.
+
+## Two wordings of every task
+
+`--wording 2` asks for each task in different words, with the same repository, branch names and
+checks. During round 6 (commit [f2cbf2c]), changing the prompts alone moved scores in both
+directions at temperature 0. A harness tuned to a single phrasing of each task would overfit to
+it, so every change is judged on both wordings.
+
+## When the grader was wrong
+
+In rounds 7–9, Qwen3 4B answered the research and law tasks with sources written as Markdown links
+(`[Marrowfield Lighthouse (Wikipedia)](https://en.wikipedia.org/wiki/Marrowfield_Lighthouse)`).
+The chat shows such a link as its title only. The checks read the visible text, so they failed
+these answers for a missing link the reader could still follow. The check now adds the address
+of each link in the reply, the way a person sees it on hover. Rescored, round 9's Qwen3 4B went
+from 5/10 to 7/10 (commit [1da9709]). The lesson: when a score moves, read the trace before
+trusting the grader.
+
+## Results
+
+<!-- results:begin (written by tools/bench_results.py --update; do not edit by hand) -->
+**Runs pending.** No run has been recorded in this format yet: the table fills in from `results/` after `python3 tools/bench_run.py`. Earlier development rounds are described [below](#what-earlier-rounds-found), from the commit history.
+<!-- results:end -->
+
+The results files' format is in [`results/`](../results/README.md).
+
+## What earlier rounds found
+
+The benchmark grew alongside the harness on 2026-11-22, in rounds of runs and fixes numbered up
+to 10. Those rounds kept their scores in commit messages, not in result files, and each round ran
+a different build, so they don't appear in the table above. As recorded:
+
+- Rounds 7 and 8, ten tasks: Qwen3 4B Instruct 2507 scored 10/10 both times, Qwen3 4B scored 4/10
+  both times, and Nanbeige4.1 3B scored 7/10 in round 8 ([cf88431]).
+- Round 9: Qwen3.5 4B scored 10/10 in 333 s, and Qwen3 4B Instruct 2507 scored 10/10 in 417 s on
+  the same build. In round 10, with every task in the second wording, Qwen3.5 4B scored 10/10 in
+  391 s ([6dc17be]).
+
+Most failures turned out to be problems in the harness, and each round fixed some of them:
+
+- An edit put `return a + b` above the old `return a - b`. The tests passed, because the first
+  return wins, and the dead line was pushed. Edits and `sed -i` now show the changed lines as
+  they read afterwards, and they point out a line that comes right after a return ([96d871b],
+  [4f1e0ef], [42b5a9a]).
+- Qwen3.5 4B stopped on every task at its third turn with a chat-template error. Its template
+  needs minijinja's `loop.previtem` ([b9579e0]).
+- A thinking model ran out of output tokens while still thinking. The worker now closes the
+  thinking at the limit and lets the model act ([83696c9]).
+
+## OpenTelemetry traces
+
+[`tools/trace_otlp.py`](../tools/trace_otlp.py) turns a trace into OTLP/JSON. Every agent run
+becomes one trace:
+
+```
+task docs-line                 the run: question, answer, totals, approvals, interventions, pass/fail
+  step 1                       one model turn and the tool calls it made
+    chat Qwen3.5 4B            tokens in and out, finish reason, prefill and decode time
+    execute_tool bash          arguments and result; ERROR if it failed; each approval is a span event
+  step 2
+    ...
+```
+
+Attributes use OpenTelemetry's GenAI semantic conventions where one fits (`gen_ai.usage.input_tokens`,
+`gen_ai.tool.name`, and so on), and `evolve.*` otherwise. The output is a single
+`ExportTraceServiceRequest`, the body that any OTLP/HTTP endpoint accepts. No collector is
+needed. For example, with Jaeger:
+
+```sh
+docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/jaeger:latest
+python3 tools/trace_otlp.py my-trace.jsonl -o run.json      # or a file from results/DATE/otlp/
+curl -H 'Content-Type: application/json' --data-binary @run.json http://localhost:4318/v1/traces
+```
+
+Then open http://localhost:16686 and search the service `evolve-llm`. Widen the time range to
+include the run's date. The repository's tests check the file's structure, not a live backend. To get a trace from your own chats, run `python3 tools/serve_local.py`,
+which writes one to `~/.cache/evolve-llm/traces/`.
+
+## Limitations
+
+- **Small samples.** There are eleven tasks with one run per wording, so one task flipping moves
+  the score by about ten points. Repeats and spread aren't measured yet.
+- **The harness and the benchmark grew together.** The same author fixed the harness from the
+  benchmark's failures. The second wording guards against overfitting only in part. A new
+  task set that hasn't been seen during development would be the real test.
+- **Small tasks.** These are one-line edits, a one-function fix and a small page, not repository-scale
+  work. The fake GitHub and fake web cover the calls the tools make, but not real-world rate
+  limits, logins or large repositories.
+- **Some checks are loose.** The question task looks for "branch" and a reply over 20
+  characters, and new-file asks only for three lines that mention pull requests. The git checks
+  are exact.
+- **Approvals follow a fixed rule.** A real person might answer differently.
+- **One machine.** Times come from one laptop (Intel integrated GPU and an RTX 3050 Laptop GPU)
+  and aren't comparable across hardware.
+- **Vision.** A model that can't see still names the right colour one time in six.
+
+## Reproduce
+
+You need the built app, Chrome at `/usr/bin/google-chrome`, Playwright for Python, and the models'
+GGUF files in `$EVOLVE_LLM_MODELS` (default `~/.cache/evolve-llm/models`). The runner never
+downloads anything. The browser tasks also need the browser engine and the relay
+(`node tools/build_workbench.mjs`, then `cargo build --release --manifest-path browser/relay/Cargo.toml`).
+
+```sh
+python3 tools/build_web.py                 # the app, in dist/
+python3 tools/bench_run.py                 # every model in results/models.json, both wordings
+python3 tools/bench_run.py --dry-run       # the plumbing only: a recorded trace, no Chrome, GPU or model
+python3 tests/agent_bench.py --runtime dist MODEL.gguf --tasks bugfix --wording 2   # one task, by hand
+```
+
+`bench_run.py` runs one task per browser process. A run that stops can be resumed with the same
+command. It checks each model file against the sha256 in `web/models.js`, then writes the
+results files and OTLP traces to `results/DATE/` and rewrites the table above.
+
+[f2cbf2c]: https://github.com/anthony-firn/evolve-llm/commit/f2cbf2c
+[1da9709]: https://github.com/anthony-firn/evolve-llm/commit/1da9709
+[cf88431]: https://github.com/anthony-firn/evolve-llm/commit/cf88431
+[6dc17be]: https://github.com/anthony-firn/evolve-llm/commit/6dc17be
+[96d871b]: https://github.com/anthony-firn/evolve-llm/commit/96d871b
+[4f1e0ef]: https://github.com/anthony-firn/evolve-llm/commit/4f1e0ef
+[42b5a9a]: https://github.com/anthony-firn/evolve-llm/commit/42b5a9a
+[b9579e0]: https://github.com/anthony-firn/evolve-llm/commit/b9579e0
+[83696c9]: https://github.com/anthony-firn/evolve-llm/commit/83696c9
