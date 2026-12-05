@@ -1112,7 +1112,7 @@ async function runAssistant(question){
     const result=await a.run(question,{history,view:m.workView,modelName:state.loaded?.label||'Local model',maxTokens:Math.max(2048,Number(state.settings.maxTokens)||0),
       starter:wantsSnakeStarter(question),
       browser:browsing?()=>import('./browser-session.mjs').then(b=>b.ensureBrowser({show:true})):undefined,
-      confirmBrowserAction:t=>Promise.resolve(confirm(t+'\n\nAllow this?')),
+      confirmBrowserAction:t=>{const allowed=confirm(t+'\n\nAllow this?');trace({type:'ask',chat:state.chatId,question:t,allowed,browser:true});return Promise.resolve(allowed);},
       onText:t=>{m.content=t;scheduleLiveRender();},
       onEvent:e=>{
         if(e.type==='tool')trace({type:'tool',chat:state.chatId,name:e.name,args:JSON.stringify(e.args)});

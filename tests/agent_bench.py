@@ -337,9 +337,14 @@ def main():
     ap.add_argument("--minutes", type=float, default=20, help="per task")
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--wording", type=int, choices=[1, 2], default=1, help="2: the tasks said another way")
+    ap.add_argument("--trace", type=Path, default=None, help="keep the app's trace in this file (default: a temporary file)")
+    ap.add_argument("--seed", type=int, default=None, help="seeds the harness's own choices (the look task's colour); the model's agent turns are greedy")
     a = ap.parse_args()
     a.tasks = a.tasks or ",".join(t for t in TASKS if a.vision or not NEEDS.get(t, {}).get("vision"))
-    trace = Path(tempfile.mkstemp(suffix=".jsonl")[1])
+    if a.seed is not None:
+        random.seed(a.seed)
+    trace = a.trace or Path(tempfile.mkstemp(suffix=".jsonl")[1])
+    trace.write_text("")
     gh.Handler.trace_file = str(trace)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *x, **k: gh.Handler(*x, directory=str(a.runtime), **k))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -386,7 +391,7 @@ def main():
             def answer(d, name=name):
                 q = d.message.split("\n\n", 1)[-1]
                 allow = (not q.startswith("Merge") or name == "merge") and not any(int(x) > 20 for x in re.findall(r" -(\d+)", q))
-                questions.append((q, allow))
+                questions.append((d.message.rsplit("\n\n", 1)[0] if q == "Allow this?" else q, allow))  # a browser action: its text
                 d.accept() if allow else d.dismiss()
             page.on("dialog", answer)
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -405,10 +410,11 @@ def main():
                 page.wait_for_selector("#app[data-phase=ready]", timeout=int(a.minutes * 60000))
             except Exception:
                 timed_out = True
-            time.sleep(1)
+            seconds = round(time.time() - t0)
+            time.sleep(1)  # the last trace events still arriving
             events = [json.loads(l) for l in trace.read_text().splitlines()[seen:]]
             run = {
-                "task": name, "seconds": round(time.time() - t0), "timed_out": timed_out,
+                "task": name, "seconds": seconds, "timed_out": timed_out,
                 "turns": sum(e["type"] == "turn" for e in events), "calls": sum(e["type"] == "tool" for e in events),
                 "failed": sum(e["type"] == "result" and e.get("error") for e in events), "repairs": sum(e["type"] == "retry" for e in events),
                 "reply": reply_text(page),
@@ -435,7 +441,8 @@ def main():
     print(f"\n{a.model.name} ({a.gpu}): {passed}/{len(rows)} tasks, {sum(r['seconds'] for r in rows)}s in all")
     print("by kind: " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in sorted(kinds.items())))
     if a.out:
-        a.out.write_text(json.dumps({"model": a.model.name, "gpu": a.gpu, "wording": a.wording, "kinds": kinds, "rows": rows}, indent=1))
+        a.out.write_text(json.dumps({"model": a.model.name, "gpu": a.gpu, "wording": a.wording, "seed": a.seed,
+                                     "settings": {k: v for k, v in settings.items() if k != "githubToken"}, "kinds": kinds, "rows": rows}, indent=1))
 
 
 if __name__ == "__main__":
