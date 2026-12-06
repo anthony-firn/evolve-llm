@@ -56,10 +56,10 @@ second. These are the figures on the [project page](https://www.evolvetech.dev/p
 | Llama 3.2 1B Q4_K_M with a 300 MB GPU budget (every layer read per token) | | reply 1.9/s |
 
 On the RTX 3050 Laptop GPU (6 GB; Vulkan, native), [frontier.json](frontier.json) records the reply
-speed of every model run here, from `evolve-llm bench` (256 prompt tokens, then 64 greedy tokens):
+speed of each model benchmarked with `evolve-llm bench` (256 prompt tokens, then 64 greedy tokens):
 from 218 tokens/s for SmolLM2 135M down to 20 for Qwen3.5 4B among models that fit on the GPU. Qwen3.6 35B-A3B, a 16.8 GB file,
 replied there at 1.5 tokens/s with a 4.5 GB GPU budget, reading its experts from the drive, 62%
-of them served from the GPU's expert cache (commit f871769).
+of them served from the GPU's expert cache (an 80-token `evolve-llm run`, commit f871769).
 
 Models read from Hugging Face go at the speed of the connection. On 2026-11-22 the laptop read
 11 MB/s from Hugging Face and its mirrors over nine connections (1.5 to 1.9 MB/s over one), and

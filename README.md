@@ -31,7 +31,7 @@ No prebuilt binaries yet; to run natively, [build from source](#build-from-sourc
 ## Status
 
 Early release, tested in Chrome on Linux with NVIDIA and Intel GPUs. Real models that have
-replied in recorded tests: SmolLM2 135M, Qwen2.5 0.5B, Qwen3 0.6B and 4B, Llama 3.2 1B, OLMoE
+replied in recorded runs: SmolLM2 135M, Qwen2.5 0.5B, Qwen3 0.6B and 4B, Llama 3.2 1B, OLMoE
 1B-7B, Qwen3.6 35B-A3B (16.8 GB, on a 6 GB GPU), and in the [agent benchmark](docs/benchmark.md)
 Qwen3 4B Instruct 2507, Qwen3.5 2B and 4B, and Qwen3-VL 2B. The other layouts (Qwen3-MoE, Mixtral, DeepSeek V2 and V3, Kimi K3.1) are checked
 against transformers or llama.cpp on tiny random models. The largest models have not replied
@@ -79,7 +79,7 @@ GPU (15 GB of shared memory) in its battery power profile; runs vary by up to a 
 |---|---|
 | Dense | `llama` (Llama 2 and 3, Mistral, SmolLM2, TinyLlama), `qwen2` (Qwen2 and 2.5, Coder), `qwen3` |
 | Mixture of experts | `qwen3moe`† (Qwen3 30B-A3B to Coder 480B-A35B), `llama` with experts† (Mixtral), `olmoe`, `deepseek2`† (DeepSeek V2, V3, V3.1 and R1, Kimi K2, Moonlight) |
-| Hybrid linear attention | `qwen35`, `qwen35moe` (Qwen3.5 and 3.6, Gated DeltaNet); `kimi-k31`, `kimi-k3`† (Kimi K3.1 Pro and K3, [details](docs/architecture.md#kimi-k31)) |
+| Hybrid linear attention | `qwen35`, `qwen35moe` (Qwen3.5 and 3.6, Gated DeltaNet); `kimi-k31`†, `kimi-k3`† (Kimi K3.1 Pro and K3, [details](docs/architecture.md#kimi-k31)) |
 | Images | Qwen2.5-VL† and Qwen3-VL encoders from llama.cpp `mmproj` files |
 | Attention | Grouped-query, multi-head latent (DeepSeek), DeepSeek sparse, YaRN and linear position scaling, Llama 3 rope factors |
 | Weight formats (single or split GGUF files) | IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, F16, BF16, F32 |
@@ -165,7 +165,8 @@ GPU and model tests skip themselves without a GPU adapter or the GGUF files in
 
 - The largest models (Qwen3 235B-A22B, Qwen3 Coder 480B-A35B, DeepSeek V3.1, Kimi K2, Kimi
   K3.1 Pro) have not produced a reply yet. Over the test laptop's connection one token of Kimi
-  K3.1 Pro would take about 1.4 hours (`evolve-llm plan`'s estimate). The CLI and a pasted link
+  K3.1 Pro would take about 1.4 hours (`evolve-llm plan`'s bytes per token at the
+  measured download speed). The CLI and a pasted link
   still run them; the app no longer offers them.
 - Kimi K3.1 is checked on a tiny random model, not the original weights; other limits are in
   [docs/architecture.md](docs/architecture.md#kimi-k31).
