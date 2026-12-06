@@ -1,5 +1,106 @@
 # The main chat, the terminal and Pi
 
+## At a glance
+
+### One chat that can also do things
+
+The page is a chat and a list of conversations, nothing more: the app chooses and downloads the
+model each request needs (your first message starts it), and everything else is in Settings.
+Ask anything, or ask it to make or change something: an app or game (it plays in the
+conversation), files, or work on your GitHub repositories. The model decides when to use tools, and
+its work shows as one collapsed line of plain steps under the reply. Behind it is Pi's agent core
+with the loaded model, working in the Evolve VM: a Rust kernel in WebAssembly with a POSIX-style
+shell, utilities, and `git` and `gh` that work on GitHub through its API (clone, commit, push,
+pull requests, CI results and merging). Pushing follows the autonomy you choose in Settings, and
+merging always asks you. **Terminal** (Settings, for developers) opens the same files in a Linux terminal, where `pi <task>`
+runs the same agent. Browsers without WebAssembly JSPI (Firefox, Safari) use the older browser
+sandbox instead, without `git`. Web access is explicit; there is no host shell or server
+inference. Commands, limits, permissions and self-hosting are below.
+
+### Web browser
+
+**Browser** (Settings, for developers; the chat opens it by itself when a request needs the web)
+opens a web browser engine compiled to WebAssembly: Blitz with Stylo CSS and Taffy
+layout, Boa JavaScript, and rustls TLS, all in a worker. It loads real sites, keeps cookies and
+logins on this device, and you and Pi can use the same live page at once; Pi never types
+passwords. Nothing is installed or hosted for it: the engine contains a Tor client (Arti's
+`tor-proto`) and reaches sites through the Tor network over Snowflake, with TLS end to end inside
+the engine. For speed you can run `evolve-relay` on your computer, or use a community relay
+announced on Nostr. See [browser.md](browser.md).
+
+### What it does
+
+- **Chooses the model for each request.** The app keeps only models on the frontier of coding
+  quality (Artificial Analysis's independent Coding Index) against time per answer on this
+  device, and runs each request on the rung its difficulty needs: everyday requests on the
+  fastest, harder ones higher up. A turn that fails, or "that did not work", moves the
+  conversation up a rung, and a failed turn is tried again there (`web/model-manager.mjs`).
+- **Downloads a model once.** Pieces come over several connections from Hugging Face and, when
+  published chunk hashes can check every piece, from ModelScope too; they land in the browser's
+  private storage and a stopped download resumes with what it has. Developers can also paste a
+  Hugging Face path or open GGUF files already on the device; those are read in place.
+- **Runs it on your GPU.** Weights upload in 16 MB slices, so loading never needs the whole
+  file in memory.
+- **Runs models that do not fit.** Give the model a GPU memory budget in Settings. What fits
+  stays on the GPU; the rest is read from storage while the model runs. Mixture-of-experts
+  models keep their attention weights on the GPU and read only the experts each token chooses,
+  through an expert cache. The operating system's file cache keeps recently read weights in RAM.
+- **Uses both GPUs.** On a computer with two (an integrated and a discrete GPU, with Highest
+  performance chosen), a model that does not fit in the faster GPU's free memory runs as many
+  layers there as fit and the rest on the other GPU, from a second worker in the same page, and
+  each prompt passes through both at once. Free memory is measured when the model loads. With
+  1.75 GB free on an RTX 3050 laptop GPU beside its Intel iGPU, Qwen3 4B read a 3,941-token
+  prompt 1.8x as fast and wrote 1.35x as fast as on the iGPU alone.
+- **Runs models larger than your device.** The largest open models (Kimi K3.1 Pro is 593 GB at
+  its smallest) do not fit on most laptops' disks. These run straight from Hugging Face: each
+  forward pass fetches the byte ranges it needs, many requests at once, and a capped cache in
+  browser storage keeps what it can for the next token and the next visit. Weights that every
+  token reads are kept first. Nothing is downloaded up front; it is slow, but it runs. A long
+  prompt is read layer by layer, so each weight is read once per 1,024 prompt tokens rather than
+  once per 128, and each reply step also checks a continuation drafted from earlier text, so text
+  the model copies from the conversation (code, paths) comes several tokens per pass.
+- **Works from your phone.** In Settings on a computer, "Use this computer from your phone" shows
+  a QR code; scan it and the phone becomes the screen for that computer: chat and Pi on the phone,
+  the model on the computer's GPU (the phone needs no GPU of its own). The link stays the same,
+  so a bookmark reconnects, to the model still loaded. A phone can also run small models itself
+  with WebGPU (Chrome on Android, Safari 26 on iOS), or open a pairing link to lend its GPU to a
+  computer; it keeps its screen on while it works, and asks for less memory than a computer.
+- **Runs one model across your devices.** Pair your other computers in Settings ("Pair another
+  device", then open the link on each): the device you chat on keeps the embedding, the first
+  layers and the output; each paired device runs a later run of layers, sized to its GPU memory,
+  and reads only its share of the model from Hugging Face. The model's working state goes device
+  to device over an encrypted WebRTC connection, found through public Nostr relays with a code
+  only your devices know. Replies are the same as on one device.
+- **Shares model pieces between visitors when you let them.** With sharing on (Settings, off by
+  default), a model read from Hugging Face comes from other visitors' browsers when they have the
+  pieces, over WebRTC, found through public Nostr relays; whatever no visitor has comes from
+  Hugging Face. Every 256 KiB piece is checked against hashes published in
+  [evolve-llm-manifests](https://github.com/anthony-firn/evolve-llm-manifests) before use, and a
+  visitor that sends a wrong piece is dropped. Pieces your device stores go to visitors who need
+  them, within an upload limit. Peers see your IP address and which model files you read; your
+  conversations never leave the device.
+- **Searches the web when you let it.** With Internet access on, models whose chat templates
+  take tools can call `web_search` and `open_url`; other models get search results with each
+  question. Searches go from the browser to Wikipedia and DuckDuckGo, and pages are read through
+  Jina Reader. Each search and page shows above the answer with its sources.
+- **Chats with the model's own template.** Prompts are formatted by the Jinja chat template in
+  the GGUF file. Each new turn only computes the part of the conversation that is not already
+  in the KV cache.
+- **Shows its reasoning.** Qwen3 thinking is shown in a collapsible block and can be turned off.
+
+With web access off, nothing leaves the device except model downloads from Hugging Face. There
+are no analytics.
+
+### Browser support
+
+WebGPU is required: Chrome or Edge 113 or later on Windows, macOS, ChromeOS and Android; Safari
+26 or later; Firefox 141 or later on Windows. On Linux, Chrome needs
+`chrome://flags/#enable-unsafe-webgpu` and Vulkan enabled. The page explains what to do when
+WebGPU is missing. Large models also need browser storage: Chrome lets a site use a large share
+of free disk space.
+
+## The chat
+
 There is one chat. Ask it anything: **“What is WebGPU?”**, **“Make me a Snake game I can play”**,
 or **“Clone anthony-firn/evolve-llm, fix the typo in the README and open a pull request.”**
 The model decides whether a message needs tools. A question gets an answer; a request to make or

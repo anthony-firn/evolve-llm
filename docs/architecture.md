@@ -156,6 +156,24 @@ a cache in front of the network:
 
 `web/remote-reader.mjs` is the browser side, `src/remote.rs` the native one.
 
+On the command line, models that stay on Hugging Face take an `hf:` path (or a `huggingface.co` URL); any part of a
+split model stands for the whole:
+
+```sh
+./target/release/evolve-llm plan hf:KarLexAI/Kimi-K3.1-Pro-GGUF/KLX-IQ1_S/Kimi-K3.1-Pro-KLX-IQ1_S-00001-of-00014.gguf --gpu-mem 4000
+./target/release/evolve-llm run hf:owner/repo/model-00001-of-00014.gguf --gpu-mem 4000 --cache-gb 50 --chat --prompt "Hello" -n 64
+./target/release/evolve-llm render model.gguf --prompt "Hello"      # the chat template's text
+```
+
+`plan` reads only the headers and reports where the weights would live and what each token reads.
+`--cache-gb` caps the device cache (default 8, in `~/.cache/evolve-llm/stream/`, or
+`--cache-dir`), and `--parallel` sets the requests in flight (default 8).
+
+The largest models (Qwen3 235B-A22B, Qwen3 Coder 480B-A35B, DeepSeek V3.1, Kimi K2, Kimi K3.1
+Pro) are no longer offered by the app (they are off its frontier on any one device), but the CLI
+and a pasted link still run them. Their speed depends on the connection and on how much of each
+token's reads the device cache holds.
+
 ### One model across a person's devices
 
 A model too large for one device can run across several of the same person's
@@ -254,6 +272,15 @@ kernels:
   read the full width. Feed-forward blocks use the situ gate,
   `4 tanh(g / 4) sigmoid(g) * 25 tanh(u / 25)`, an epilogue of the matrix kernels.
 
+Limits:
+
+- Kimi K3.1 is checked against llama.cpp and a NumPy transcription of its graph on a tiny random
+  model, not against the original weights (Kimi K3.1 Pro has not replied yet). Its
+  linear-attention state cannot be rewound, so when a new turn changes earlier text the prompt
+  is read again from the snapshot taken at the end of the previous prompt, or from the start.
+- The indexer's keys are cached in f16; where two positions score within that precision of the
+  top-k cut, the choice can differ from a float32 implementation.
+
 ## Text in, text out
 
 - `src/tokenizer.rs` implements byte-level BPE with each model family's pre-tokenizer
@@ -292,6 +319,16 @@ connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.
   https://*.wikipedia.org https://api.duckduckgo.com https://r.jina.ai https://s.jina.ai
   https://raw.githubusercontent.com wss: ws://127.0.0.1:* ws://localhost:*
 ```
+
+To try a build, serve `dist/` with any static server, for example
+`python3 -m http.server 8080 --directory dist`, and open http://localhost:8080.
+`tools/build_web.py` runs binaryen's `wasm-opt` when it is installed
+(`cargo install wasm-opt --locked`).
+
+Any static host works. The app needs no inline scripts. The Jina, DuckDuckGo and Wikipedia
+sources are only for web access; `https://raw.githubusercontent.com` and `wss:` are for the
+browser's Tor route, Nostr lookups and community relays; the `ws://` sources are only for a
+relay on this computer.
 
 The browser build uses a whole-program-optimized release profile, 128-bit WebAssembly SIMD and
 binaryen's `wasm-opt`, for a 2.5 MB engine.
