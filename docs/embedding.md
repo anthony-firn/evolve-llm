@@ -83,7 +83,7 @@ Worker errors use fixed messages, so raw engine exceptions and prompt text are n
 
 Qwen3 0.6B has browser/native reply comparisons in the engine's existing verification record,
 as do SmolLM2 135M, Qwen2.5 0.5B, Llama 3.2 1B and OLMoE 1B-7B, which you can load as files.
-See [the engine's verification and measured results](https://github.com/anthony-firn/evolve-llm#verification).
+See [the engine's verification and measured results](https://github.com/anthony-firn/evolve-llm/blob/main/docs/verification.md).
 
 The SDK protocol tests use synthetic workers to check stream ordering, cancellation, bounded
 buffers, timeouts, late messages, failure cleanup and concurrent calls. The browser fixture
