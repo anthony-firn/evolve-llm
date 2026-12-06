@@ -117,8 +117,8 @@ can opt in to sharing model pieces. See [docs/workbench.md](docs/workbench.md) a
 [docs/browser.md](docs/browser.md).
 
 The [agent benchmark](docs/benchmark.md) runs eleven tasks in two wordings each and exports
-OpenTelemetry traces. First run (2026-12-05): Qwen3.5 4B passed 20 of 20, Qwen3 4B Instruct 2507
-19 of 20, Qwen3-VL 2B 13 of 22 (with the vision task), Qwen3.5 2B 10 of 20.
+OpenTelemetry traces. First recorded run (2026-12-05): Qwen3.5 4B passed 20 of 20, Qwen3 4B
+Instruct 2507 19 of 20, Qwen3-VL 2B 13 of 22 (with the vision task), Qwen3.5 2B 10 of 20.
 
 ## Build from source
 
