@@ -20,3 +20,4 @@ node_modules
 /web/vm/programs.json
 
 /web/local-pi-agent.bundle.mjs
+__pycache__/

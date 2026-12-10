@@ -11,8 +11,8 @@ declare -A SUMS=(
 want=${SUMS[$version]:-}
 [ -n "$want" ] || { echo "no pinned SHA-256 for wasm-bindgen $version in tools/install_wasm_bindgen.sh" >&2; exit 1; }
 name=wasm-bindgen-$version-x86_64-unknown-linux-musl
-dir=${RUNNER_TEMP:-/tmp}/wbg-$version
-mkdir -p "$dir" "$HOME/.local/bin"
+dir=$(mktemp -d)
+mkdir -p "$HOME/.local/bin"
 curl -fsSL --retry 3 -o "$dir/$name.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz"
 echo "$want  $dir/$name.tar.gz" | sha256sum -c -
 tar -xzf "$dir/$name.tar.gz" -C "$dir"

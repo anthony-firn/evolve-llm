@@ -13,7 +13,7 @@ VM build). Both can also be started by hand (workflow_dispatch).
   `tools/install_wasm_bindgen.sh` reads the version from Cargo.lock and checks the tarball
   against a pinned SHA-256. When Cargo.lock moves to a new wasm-bindgen, add its hash to that
   script (the release page lists it), or CI stops with a clear message.
-- The RustPython build (3.5 minutes of `cargo install`) is cached in the SDK workflow,
+- The RustPython build (3.5 minutes of `cargo install`) is cached in both workflows,
   with a stamp file checked by `tools/build_vm.py`.
 
 Every check that ran before still runs. Third-party actions are pinned to full commit SHAs
@@ -27,27 +27,25 @@ run the workflow by hand from the Actions tab.
 
 Before: last 40 completed runs per workflow, 2026-11-18 to 2026-12-10, from
 `tools/ci_stats.py`. After: workflow_dispatch runs on the PR branch on 2026-12-10.
-Each workflow has one job, so run time and critical job time are the same within a few seconds.
+Each workflow has one job, so run time and critical job time are the same job (run time can include queueing; one cold batch queued up to 3.2 minutes).
 Cold means the Rust and RustPython caches were absent (a unique cache_bust input).
 Warm means a cache saved by an earlier run of the same branch was used.
 
 | Workflow | Case | n | Median | p90 |
 |---|---|---|---|---|
 | Check | before, PR | 40 | 13.5 | 17.0 |
-| Check | before, main | 40 | 12.7 | 16.8 |
 | Check | after, cold | 6 | 12.7 | 15.7 |
 | Check | after, warm | 6 | 7.2 | 8.6 |
 | Browser SDK contract | before, PR | 40 | 10.8 | 13.5 |
-| Browser SDK contract | before, main | 40 | 10.7 | 14.7 |
 | Browser SDK contract | after, cold | 5 | 10.4 | 11.9 |
 | Browser SDK contract | after, warm | 6 | 3.2 | 3.7 |
 
 Notes:
 - Cold runs are not faster for Check: the cold build is dominated by compiling, which a
   cache cannot help. Cold gains are only the wasm-bindgen install (about 1.3 minutes).
-- Check is now the slowest workflow. Its web build (fat LTO) is 3.8 minutes warm.
+- Check is now the slowest workflow. Its web build step is 3.8 minutes warm; that step also runs the RustPython build, now cached.
 - Before runs were measured over three weeks with changing commits; after runs are the same
   commit repeated. p90 on n=5 or 6 is close to the max.
 - Real PRs will be warm only when main has saved a cache: caches made on a PR branch are not
   visible to other PRs. The first run on main after merging seeds it.
-- Raw data and the scripts: `tools/ci_stats.py REPO OUTDIR 40` reproduces the before table.
+- `tools/ci_stats.py REPO OUTDIR 40` uses the last 40 runs at the time you run it, so its numbers drift. The before data as measured is in `docs/ci-data/`. The "before, main" row is left out: 15 of its 40 runs predate the VM build steps.

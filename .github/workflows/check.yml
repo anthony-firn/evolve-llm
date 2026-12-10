@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Benchmark tools (OTLP export, results, dry run; standard library only)
         run: python3 -B tests/bench_tools_test.py
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 1.100.1 release
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown, wasm32-wasip1
@@ -35,6 +35,11 @@ jobs:
             vm -> target
             vm/programs -> target
             browser -> target
+      - name: Cache the RustPython build (cargo install takes about 3.5 minutes)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: vm/target/python
+          key: rustpython-${{ hashFiles('tools/build_vm.py') }}${{ inputs.cache_bust && format('-{0}', inputs.cache_bust) || '' }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
