@@ -5,7 +5,7 @@ Runs the bench on two small models already on disk, takes the median of RUNS run
 warm round's decode speed, and compares it with the recorded speed in docs/frontier.json.
 Exits 1 when a model is slower than recorded by more than TOLERANCE, 2 when it cannot run.
 
-  python3 tools/bench_gate.py                  # the gate (6 bench runs, about 15 s of GPU)
+  python3 tools/bench_gate.py                  # the gate (2 warm-ups + 6 timed runs, about 25 s of GPU)
   python3 tools/bench_gate.py --calibrate 7    # N runs per model, print raw numbers and spread
   python3 tools/bench_gate.py --binary PATH    # default target/release/evolve-llm
 
@@ -42,13 +42,15 @@ def main():
     ap.add_argument("--tolerance", type=float, default=TOLERANCE)
     a = ap.parse_args()
     if not os.access(a.binary, os.X_OK):
-        sys.exit(f"no binary at {a.binary}: cargo build --release -j2")
+        print(f"no binary at {a.binary}: cargo build --release -j2", file=sys.stderr)
+        sys.exit(2)
     recorded = {m["name"]: m["tok_s"] for m in json.load(open(os.path.join(ROOT, "docs/frontier.json")))["models"] if "tok_s" in m}
     failed = False
     for name, fname in MODELS:
         path = os.path.join(MODEL_DIR, fname)
         if not os.path.exists(path):
-            sys.exit(f"model missing: {path}")
+            print(f"model missing: {path}", file=sys.stderr)
+            sys.exit(2)
         try:
             bench_once(a.binary, path)  # untimed warm-up: file cache and clocks
             runs = [bench_once(a.binary, path) for _ in range(a.calibrate or RUNS)]
