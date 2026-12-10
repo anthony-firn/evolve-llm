@@ -37,6 +37,11 @@ jobs:
             vm -> target
             vm/programs -> target
             browser -> target
+      - name: Cache the RustPython build (cargo install takes about 3.5 minutes)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: vm/target/python
+          key: rustpython-${{ hashFiles('tools/build_vm.py') }}${{ inputs.cache_bust && format('-{0}', inputs.cache_bust) || '' }}
       - name: Install wasm-bindgen (prebuilt, checksum verified)
         run: tools/install_wasm_bindgen.sh
       - run: npm ci --ignore-scripts
