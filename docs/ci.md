@@ -35,7 +35,7 @@ Warm means a cache saved by an earlier run of the same branch was used.
 |---|---|---|---|---|
 | Check | before, PR | 40 | 13.5 | 17.0 |
 | Check | after, cold | 6 | 12.7 | 15.7 |
-| Check | after, warm | 6 | 7.2 | 8.6 |
+| Check | after, warm | 4 | 4.9 | 4.9 |
 | Browser SDK contract | before, PR | 40 | 10.8 | 13.5 |
 | Browser SDK contract | after, cold | 5 | 10.4 | 11.9 |
 | Browser SDK contract | after, warm | 6 | 3.2 | 3.7 |
@@ -43,8 +43,9 @@ Warm means a cache saved by an earlier run of the same branch was used.
 Notes:
 - Cold runs are not faster for Check: the cold build is dominated by compiling, which a
   cache cannot help. Cold gains are only the wasm-bindgen install (about 1.3 minutes).
-- Check is now the slowest workflow. Its web build step is 3.8 minutes warm; that step also runs the RustPython build, now cached.
-- Before runs were measured over three weeks with changing commits; after runs are the same
+- Check warm was 7.2 (n=6, p90 8.6) before RustPython was cached in Check; 4.9 (n=4, runs of 3.8, 4.9, 4.9, 4.9) after. The seeding run took 11.5.
+- Check and the SDK workflow are now both limited by compile time.
+- Raw after data: `docs/ci-data/after_runs.json` (older runs in it include earlier commits of this branch). Before runs were measured over three weeks with changing commits; after runs are the same
   commit repeated. p90 on n=5 or 6 is close to the max.
 - Real PRs will be warm only when main has saved a cache: caches made on a PR branch are not
   visible to other PRs. The first run on main after merging seeds it.
