@@ -1,18 +1,46 @@
 name: Check
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      cache_bust:
+        description: Any text; changes the Rust cache key to force a cold-cache run
+        required: false
+        default: ''
 permissions:
   contents: read
+# One run per PR: a new push cancels the older run. Pushes to main and manual runs never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Benchmark tools (OTLP export, results, dry run; standard library only)
         run: python3 -B tests/bench_tools_test.py
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 1.100.1 release
         with:
+          toolchain: stable
           targets: wasm32-unknown-unknown, wasm32-wasip1
-      - uses: actions/setup-node@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust${{ inputs.cache_bust && format('-{0}', inputs.cache_bust) || '' }}
+          workspaces: |
+            . -> target
+            sandbox -> target
+            vm -> target
+            vm/programs -> target
+            browser -> target
+      - name: Cache the RustPython build (cargo install takes about 3.5 minutes)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: vm/target/python
+          key: rustpython-${{ hashFiles('tools/build_vm.py') }}${{ inputs.cache_bust && format('-{0}', inputs.cache_bust) || '' }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
@@ -24,7 +52,7 @@ jobs:
         run: cargo test --release
       - name: Browser module tests
         run: npm test
-      - name: Install wasm-bindgen
-        run: cargo install wasm-bindgen-cli --version "$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" --locked
+      - name: Install wasm-bindgen (prebuilt, checksum verified)
+        run: tools/install_wasm_bindgen.sh
       - name: Build the web app
         run: npm run build

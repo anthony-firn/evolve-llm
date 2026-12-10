@@ -1,0 +1,10 @@
+workflow | side | job | n | median_min | p90_min
+Browser SDK contract | main | __run__ | 40 | 10.7 | 14.7
+Browser SDK contract | main | sdk | 40 | 10.6 | 14.6
+Browser SDK contract | pr | __run__ | 40 | 10.8 | 13.5
+Browser SDK contract | pr | sdk | 40 | 10.8 | 13.5
+Check | main | __run__ | 40 | 12.7 | 16.8
+Check | main | test | 40 | 12.7 | 16.8
+Check | pr | __run__ | 40 | 13.5 | 17.0
+Check | pr | test | 40 | 13.5 | 17.0
+date range 2026-11-18T20:22:36Z 2026-12-10T16:10:09Z

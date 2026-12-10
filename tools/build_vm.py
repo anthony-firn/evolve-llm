@@ -38,11 +38,16 @@ def main():
         shutil.copy(progs / f"target/wasm32-wasip1/release/{name}.wasm", OUT / "bin" / f"{name}.wasm")
     if "--no-python" not in sys.argv:
         crate, version, rust, features = PYTHON
-        run("rustup", "toolchain", "install", rust, "--profile", "minimal", "--target", "wasm32-wasip1")
         root = vm / "target" / "python"
-        env = {**os.environ, "RUSTUP_TOOLCHAIN": rust}
-        run("cargo", "install", f"{crate}@{version}", "--locked", "--root", str(root), "--target", "wasm32-wasip1",
-            "--no-default-features", "--features", features, env=env)
+        # A stamp lets CI restore the finished build from a cache (the build takes about 3.5 minutes).
+        stamp = root / "stamp"
+        want = f"{crate}@{version} rust {rust} features {features}"
+        if not (stamp.exists() and stamp.read_text() == want and (root / "bin" / "rustpython.wasm").exists()):
+            run("rustup", "toolchain", "install", rust, "--profile", "minimal", "--target", "wasm32-wasip1")
+            env = {**os.environ, "RUSTUP_TOOLCHAIN": rust}
+            run("cargo", "install", f"{crate}@{version}", "--locked", "--root", str(root), "--target", "wasm32-wasip1",
+                "--no-default-features", "--features", features, "--force", env=env)
+            stamp.write_text(want)
         shutil.copy(root / "bin" / "rustpython.wasm", OUT / "bin" / "python.wasm")
     # The utility names, read from the source so the list cannot drift.
     src = (progs / "src/bin/utils.rs").read_text()
