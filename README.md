@@ -54,7 +54,9 @@ Six of the 17 checks: five against independent implementations, one browser agai
 ## Measured speed
 
 Speed has not been tuned against llama.cpp or WebLLM. Measured on one laptop's Intel integrated
-GPU (15 GB of shared memory) in its battery power profile; runs vary by up to a third.
+GPU (15 GB of shared memory) in its battery power profile; runs vary by up to a third. The ranges
+below are the lowest and highest values seen, not confidence intervals: the individual runs were not
+saved, so no interval can be computed.
 
 | Model, on the Intel GPU | Chrome | Native |
 |---|---|---|
@@ -120,9 +122,21 @@ one model, and visitors can opt in to sharing model pieces. See
 
 The [agent benchmark](docs/benchmark.md) measures each model together with the app's agent
 loop and tools: eleven tasks, each in two wordings, one greedy run each, exported as
-OpenTelemetry traces. In the first recorded run (2026-12-05), tasks passed over both wordings:
-Qwen3.5 4B 20 of 20 (10+10), Qwen3 4B Instruct 2507 19 of 20 (10+9), Qwen3-VL 2B 13 of 22
-(6+7, with the vision task), Qwen3.5 2B 10 of 20 (6+4).
+OpenTelemetry traces. In the first recorded run (2026-12-05), tasks passed over both wordings
+(10 tasks, or 11 with the vision task, each in two wordings; the range is a 95% bootstrap
+interval over the tasks, meaning how far the score could move with a different set of similar
+tasks):
+
+- Qwen3.5 4B: 20 of 20 (100%, interval 100% to 100%).
+- Qwen3 4B Instruct 2507: 19 of 20 (95%, interval 85% to 100%).
+- Qwen3-VL 2B: 13 of 22 (59%, interval 32% to 82%).
+- Qwen3.5 2B: 10 of 20 (50%, interval 20% to 80%).
+
+With ten tasks these intervals are wide, and a perfect score does not mean the model never fails:
+a true pass rate as low as 74% would still pass all ten tasks one time in twenty. The tasks ran
+once per wording, so run-to-run noise is not in the intervals and times are from a single run.
+The models' differences, each as a paired comparison on the same tasks, are in the
+[benchmark page](docs/benchmark.md#results).
 
 ## Build from source
 
