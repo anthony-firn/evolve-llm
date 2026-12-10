@@ -44,6 +44,38 @@ class Intervals(unittest.TestCase):
         c = coverage(trial, 1.5)
         self.assertTrue(0.92 <= c <= 0.98, f"coverage {c:.3f}")
 
+    def test_exact_interval_covers_binary_n10_at_least_95_percent(self):
+        # The method used for a pass rate: Clopper-Pearson over 10 tasks. Exact coverage (summing over every possible
+        # count of passes) and 1,000 simulated runs, at several true rates including the edges where a bootstrap fails.
+        from math import comb
+        n = 10
+        table = {k: bench_stats.clopper_pearson(k, n) for k in range(n + 1)}
+        for truth in (0.3, 0.5, 0.7, 0.8, 0.9, 0.95, 0.99):
+            exact = sum(comb(n, k) * truth**k * (1 - truth) ** (n - k) for k, (_, lo, hi) in table.items() if lo <= truth <= hi)
+            self.assertGreaterEqual(exact, 0.95, f"exact coverage {exact:.4f} at {truth}")
+
+            def trial(rng, truth=truth):
+                k = sum(rng.random() < truth for _ in range(n))
+                return table[k][1], table[k][2]
+            c = coverage(trial, truth)
+            self.assertGreaterEqual(c, 0.95, f"simulated coverage {c:.3f} at {truth}")
+
+    def test_exact_interval_values_and_one_sided_bounds(self):
+        _, lo, hi = bench_stats.clopper_pearson(10, 10)
+        self.assertAlmostEqual(lo, 0.6915, places=3)
+        self.assertEqual(hi, 1.0)
+        _, lo, hi = bench_stats.clopper_pearson(0, 10)
+        self.assertEqual(lo, 0.0)
+        self.assertAlmostEqual(hi, 0.3085, places=3)
+        self.assertAlmostEqual(bench_stats.one_sided_bound(10, 10), 0.7411, places=3)
+        self.assertAlmostEqual(bench_stats.one_sided_bound(0, 10), 0.2589, places=3)
+        with self.assertRaises(ValueError):
+            bench_stats.one_sided_bound(5, 10)
+
+    def test_discordant(self):
+        self.assertFalse(bench_stats.has_discordant([1, 0, 1], [1, 0, 1]))
+        self.assertTrue(bench_stats.has_discordant([1, 0, 1], [1, 1, 1]))
+
     def test_pairing_is_tighter_than_ignoring_it(self):
         rng = random.Random(3)
         item = [rng.gauss(0, 5) for _ in range(40)]
