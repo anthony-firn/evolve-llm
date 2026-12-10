@@ -83,14 +83,40 @@ trusting the grader.
 <!-- results:begin (written by tools/bench_results.py --update; do not edit by hand) -->
 | Model | Quantization | Wording | Passed | By kind | Median time per task | Tokens in / out | Approvals asked / declined | Interventions | Date, build |
 |---|---|---|---|---|---|---|---|---|---|
-| Qwen3 4B Instruct 2507 | Q4_K_M | 1 | 10/10 | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 53 s | 104,317 / 3,290 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
-| Qwen3 4B Instruct 2507 | Q4_K_M | 2 | 9/10 | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 0/1 | 50 s | 116,236 / 3,401 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
-| Qwen3-VL 2B | Q4_K_M | 1 | 6/11 | coding 2/6, chat 1/1, research 1/1, law 1/1, browser 0/1, vision 1/1 | 30 s | 311,903 / 4,832 | 5 / 1 | 1 | 2026-12-05, c9e1ca2 |
-| Qwen3-VL 2B | Q4_K_M | 2 | 7/11 | coding 3/6, chat 1/1, research 1/1, law 1/1, browser 0/1, vision 1/1 | 28 s | 192,835 / 3,309 | 7 / 2 | 2 | 2026-12-05, c9e1ca2 |
-| Qwen3.5 2B | Q4_K_M | 1 | 6/10 | coding 4/6, chat 1/1, research 0/1, law 0/1, browser 1/1 | 62 s | 811,246 / 16,833 | 6 / 0 | 0 | 2026-12-05, c9e1ca2 |
-| Qwen3.5 2B | Q4_K_M | 2 | 4/10 | coding 2/6, chat 1/1, research 0/1, law 0/1, browser 1/1 | 66 s | 793,093 / 17,009 | 3 / 0 | 0 | 2026-12-05, c9e1ca2 |
-| Qwen3.5 4B | Q4_K_M | 1 | 10/10 | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 44 s | 134,520 / 3,165 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
-| Qwen3.5 4B | Q4_K_M | 2 | 10/10 | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 46 s | 136,702 / 3,137 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3 4B Instruct 2507 | Q4_K_M | 1 | 10/10 (100%; exact 95% interval 69% to 100%; 10 tasks) | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 53 s (indicative, one run: 95% bootstrap interval 38 to 76 s; 10 tasks) | 104,317 / 3,290 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3 4B Instruct 2507 | Q4_K_M | 2 | 9/10 (90%; exact 95% interval 55% to 100%; 10 tasks) | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 0/1 | 50 s (indicative, one run: 95% bootstrap interval 30 to 75 s; 10 tasks) | 116,236 / 3,401 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3-VL 2B | Q4_K_M | 1 | 6/11 (55%; exact 95% interval 23% to 83%; 11 tasks) | coding 2/6, chat 1/1, research 1/1, law 1/1, browser 0/1, vision 1/1 | 30 s (indicative, one run: 95% bootstrap interval 18 to 63 s; 11 tasks) | 311,903 / 4,832 | 5 / 1 | 1 | 2026-12-05, c9e1ca2 |
+| Qwen3-VL 2B | Q4_K_M | 2 | 7/11 (64%; exact 95% interval 31% to 89%; 11 tasks) | coding 3/6, chat 1/1, research 1/1, law 1/1, browser 0/1, vision 1/1 | 28 s (indicative, one run: 95% bootstrap interval 18 to 66 s; 11 tasks) | 192,835 / 3,309 | 7 / 2 | 2 | 2026-12-05, c9e1ca2 |
+| Qwen3.5 2B | Q4_K_M | 1 | 6/10 (60%; exact 95% interval 26% to 88%; 10 tasks) | coding 4/6, chat 1/1, research 0/1, law 0/1, browser 1/1 | 62 s (indicative, one run: 95% bootstrap interval 29 to 128 s; 10 tasks) | 811,246 / 16,833 | 6 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3.5 2B | Q4_K_M | 2 | 4/10 (40%; exact 95% interval 12% to 74%; 10 tasks) | coding 2/6, chat 1/1, research 0/1, law 0/1, browser 1/1 | 66 s (indicative, one run: 95% bootstrap interval 36 to 187 s; 10 tasks) | 793,093 / 17,009 | 3 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3.5 4B | Q4_K_M | 1 | 10/10 (100%; exact 95% interval 69% to 100%; 10 tasks) | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 44 s (indicative, one run: 95% bootstrap interval 25 to 52 s; 10 tasks) | 134,520 / 3,165 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+| Qwen3.5 4B | Q4_K_M | 2 | 10/10 (100%; exact 95% interval 69% to 100%; 10 tasks) | coding 6/6, chat 1/1, research 1/1, law 1/1, browser 1/1 | 46 s (indicative, one run: 95% bootstrap interval 29 to 65 s; 10 tasks) | 136,702 / 3,137 | 9 / 0 | 0 | 2026-12-05, c9e1ca2 |
+
+How to read the intervals: a pass rate over one wording has an exact (Clopper-Pearson) 95% interval, which covers the true rate at least 95% of the time. It assumes the tasks are a random sample of the kind of work the model would be given; they were chosen by hand, so treat the intervals as a guide to how little ten tasks can show. Both wordings together, and paired differences, use a 95% bootstrap over tasks (10,000 resamples, seed 1); at ten tasks a bootstrap can be too narrow, so read those as rough. Run-to-run noise is not measured: each task ran once per wording, so there are no repeats, and times are from a single run (the time intervals are indicative only; the project's own speed notes say runs vary by up to a third). Wording 2 is a different phrasing, not a repeat.
+
+Both wordings together (a task's wordings are resampled as one item; all-pass or all-fail gets a one-sided bound instead of an interval):
+
+| Model | Passed |
+|---|---|
+| Qwen3 4B Instruct 2507 | 19 of 20 (95%; 95% task-cluster bootstrap interval 85% to 100%; 10 tasks, 2 wordings each) |
+| Qwen3-VL 2B | 13 of 22 (59%; 95% task-cluster bootstrap interval 32% to 82%; 11 tasks, 2 wordings each) |
+| Qwen3.5 2B | 10 of 20 (50%; 95% task-cluster bootstrap interval 20% to 80%; 10 tasks, 2 wordings each) |
+| Qwen3.5 4B | 20 of 20 (100%; true rate at least 74% (one-sided 95% bound); 10 tasks, 2 wordings each) |
+
+Paired comparisons, each within one wording unless the row says otherwise (the same tasks for both runs; difference in pass rate, in percentage points; the reference model for each wording is the best scorer in that wording, picked after the fact):
+
+| Comparison | Difference |
+|---|---|
+| Qwen3 4B Instruct 2507 minus Qwen3.5 4B, wording 1 | no difference: both runs passed and failed the same 10 tasks, so there is nothing to build an interval from |
+| Qwen3-VL 2B minus Qwen3.5 4B, wording 1 | -50 points (95% bootstrap interval -80 to -20; 10 paired tasks) |
+| Qwen3.5 2B minus Qwen3.5 4B, wording 1 | -40 points (95% bootstrap interval -70 to -10; 10 paired tasks) |
+| Qwen3 4B Instruct 2507 minus Qwen3.5 4B, wording 2 | -10 points (95% bootstrap interval -30 to +0; 10 paired tasks) |
+| Qwen3-VL 2B minus Qwen3.5 4B, wording 2 | -40 points (95% bootstrap interval -70 to -10; 10 paired tasks) |
+| Qwen3.5 2B minus Qwen3.5 4B, wording 2 | -60 points (95% bootstrap interval -90 to -30; 10 paired tasks) |
+| Qwen3 4B Instruct 2507, wording 1 minus wording 2 | +10 points (95% bootstrap interval +0 to +30; 10 paired tasks) |
+| Qwen3-VL 2B, wording 1 minus wording 2 | -9 points (95% bootstrap interval -36 to +18; 11 paired tasks) |
+| Qwen3.5 2B, wording 1 minus wording 2 | +20 points (95% bootstrap interval +0 to +50; 10 paired tasks) |
+| Qwen3.5 4B, wording 1 minus wording 2 | no difference: both runs passed and failed the same 10 tasks, so there is nothing to build an interval from |
 
 | Task | Qwen3 4B Instruct 2507, wording 1 | Qwen3 4B Instruct 2507, wording 2 | Qwen3-VL 2B, wording 1 | Qwen3-VL 2B, wording 2 | Qwen3.5 2B, wording 1 | Qwen3.5 2B, wording 2 | Qwen3.5 4B, wording 1 | Qwen3.5 4B, wording 2 |
 |---|---|---|---|---|---|---|---|---|

@@ -54,7 +54,9 @@ Six of the 17 checks: five against independent implementations, one browser agai
 ## Measured speed
 
 Speed has not been tuned against llama.cpp or WebLLM. Measured on one laptop's Intel integrated
-GPU (15 GB of shared memory) in its battery power profile; runs vary by up to a third.
+GPU (15 GB of shared memory) in its battery power profile; runs vary by up to a third. The ranges
+below are the lowest and highest values seen, not confidence intervals: the individual runs were not
+saved, so no interval can be computed.
 
 | Model, on the Intel GPU | Chrome | Native |
 |---|---|---|
@@ -120,9 +122,28 @@ one model, and visitors can opt in to sharing model pieces. See
 
 The [agent benchmark](docs/benchmark.md) measures each model together with the app's agent
 loop and tools: eleven tasks, each in two wordings, one greedy run each, exported as
-OpenTelemetry traces. In the first recorded run (2026-12-05), tasks passed over both wordings:
-Qwen3.5 4B 20 of 20 (10+10), Qwen3 4B Instruct 2507 19 of 20 (10+9), Qwen3-VL 2B 13 of 22
-(6+7, with the vision task), Qwen3.5 2B 10 of 20 (6+4).
+OpenTelemetry traces. In the first recorded run (2026-12-05) each model did 10 tasks (11 with the
+vision task) in each of two wordings. Passed, with an exact 95% interval for the true pass rate
+(it assumes the tasks are a random sample of the work a user would give; they were picked by
+hand, so read the intervals as a guide to how little ten tasks can show):
+
+| Model | Wording 1 | Wording 2 |
+|---|---|---|
+| Qwen3.5 4B | 10 of 10 (69% to 100%) | 10 of 10 (69% to 100%) |
+| Qwen3 4B Instruct 2507 | 10 of 10 (69% to 100%) | 9 of 10 (55% to 100%) |
+| Qwen3-VL 2B | 6 of 11 (23% to 83%) | 7 of 11 (31% to 89%) |
+| Qwen3.5 2B | 6 of 10 (26% to 88%) | 4 of 10 (12% to 74%) |
+
+Both wordings together, Qwen3.5 4B passed 20 of 20 tasks: the true rate is at least 74% (a
+one-sided 95% bound). The other three, 19 of 20, 13 of 22 and 10 of 20, have task-resampling
+bootstrap intervals of 85% to 100%, 32% to 82% and 20% to 80%, which can be too narrow at this size.
+
+The models are compared on the same tasks, within one wording. For example, in wording 2 Qwen3.5 2B
+scored 60 points below Qwen3.5 4B (interval -90 to -30, 10 paired tasks); the reference there is
+the best scorer, picked after seeing the scores. Wording 1 of Qwen3 4B Instruct 2507 against
+Qwen3.5 4B had no differing task, so no interval exists. Run-to-run noise is not measured: each
+task ran once per wording, so there are no repeats, and times are from a single run. All of this is
+in the [benchmark page](docs/benchmark.md#results).
 
 ## Build from source
 

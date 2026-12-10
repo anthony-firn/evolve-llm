@@ -17,7 +17,7 @@ streamed against resident, one engine against several, and the browser against t
 | Dequantization, 24 formats | gguf-py NumPy dequantizers | Equal within 1e-6 |
 | Tokenization, 17 hard strings × 7 tokenizers | Hugging Face `tokenizers`; for Kimi K2 an independent tiktoken-rank encoder | Identical token ids |
 | Chat templates, 10 conversations including tool calls | transformers `apply_chat_template` | Identical text |
-| Final logits of five real models | transformers float32 over the same GGUF | Same top token; top-20 logits within 0.2% of the logit range |
+| Final logits of five real models | transformers float32 over the same GGUF | Same top token on all five; top-20 logits within 0.2% of the logit range (5 models, one prompt each; the engine's own logits were not saved, so no interval) |
 | Qwen3-MoE, Mixtral, OLMoE, DeepSeek V3 and DeepSeek V2 Lite layouts (tiny random models converted by llama.cpp) | transformers float32 | Within 0.03% of the logit range, resident and streamed with a 4-expert cache |
 | All 25 weight formats on the GPU, in both layouts and fully streamed | `src/cpu.rs` | Within 0.2% of the logit range (the bound in `tests/synthetic.rs`) |
 | Streamed against resident runs of Llama 3.2 1B and OLMoE 1B-7B | The same engine with everything on the GPU | Identical greedy replies |
@@ -68,7 +68,9 @@ Models read from Hugging Face go at the speed of the connection. On 2026-11-22 t
 take about 1.4 hours over that connection, and a token of Kimi K2 about 6.8 s from a local copy
 (commit 08a9ee8). Neither has been run to a reply.
 
-Speeds vary by up to a third between runs on this power-limited machine. Streamed speed depends
+Speeds vary by up to a third between runs on this power-limited machine. The "a to b" ranges above
+are the lowest and highest values seen; the individual runs were not saved, so there is no median or
+95% interval and the sample size is unknown (a single run where one figure is given). Streamed speed depends
 on how much of the model the file cache holds and on how fast storage is. Chrome reads opened
 files through `FileReaderSync`, and each expert layer waits for the GPU to report its choices,
 so streaming in the browser is slower than native.
