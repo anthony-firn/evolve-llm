@@ -256,6 +256,39 @@ with another build, settings or Chrome is refused. It writes the results files a
 `results/DATE/` and rewrites the table above. A run with `--tasks` is partial and stays out of the
 table.
 
+## Speed-regression gate
+
+`tools/bench_gate.py` runs `evolve-llm bench` on two models and exits 1 when decode speed falls
+below the speed recorded in [frontier.json](frontier.json) by more than a tolerance (2 when a run
+fails). Models: SmolLM2 135M Q8_0 (recorded 218.3 tok/s) and Qwen2.5 0.5B Q4_K_M (recorded
+129.4 tok/s), both in `~/.cache/evolve-llm/models`; nothing is downloaded. Each model gets one
+untimed warm-up run, then 3 runs; the median of the warm round's decode speed is compared.
+
+```sh
+cargo build --release -j2
+python3 tools/bench_gate.py                   # about 25 s of GPU; exit 0 pass, 1 regression
+python3 tools/bench_gate.py --calibrate 8     # raw runs and spread, to re-derive the tolerance
+```
+
+Tolerance 15% below the recorded speed. Derived from 16 runs per model on 2026-12-10, RTX 3050
+Laptop, quiet machine, two batches of 8 (decode tok/s):
+
+| Model | Batch 1 | Batch 2 |
+|---|---|---|
+| SmolLM2 135M | 216.4 214.0 218.2 212.7 212.6 211.2 216.3 213.1 | 202.6 211.6 212.6 213.0 199.0 213.6 206.2 211.7 |
+| Qwen2.5 0.5B | 127.6 125.6 127.9 128.1 128.3 127.8 126.8 128.4 | 128.1 128.2 128.7 128.9 127.4 128.1 125.3 127.6 |
+
+Worst single run is 8.8% below recorded (SmolLM2, 199.0); the largest spread within a batch
+(max-min over median) is 6.9%; the four batch medians are 1% to 3% below recorded. 15% is about
+1.7 times the worst single run and 5 times the worst median, so a median of 3 does not trip on
+noise seen here. The "up to a third" run-to-run spread noted in [verification.md](verification.md)
+did not appear on a quiet machine; under heavy load or a power change the gate can fail
+falsely, so rerun it before believing a failure. The recorded speeds date from 2026-11-22.
+
+Catch test (same day): `EVOLVE_LLM_GEMV_LANES=2`, a slower single-token kernel setting, gave
+medians of 168.7 and 88.8 tok/s (23% and 31% below recorded), and the gate exited 1 on both models.
+`EVOLVE_LLM_GEMV_LANES=1` ran at 61% and 45% of recorded. An unmodified build passed.
+
 [f2cbf2c]: https://github.com/anthony-firn/evolve-llm/commit/f2cbf2c
 [1da9709]: https://github.com/anthony-firn/evolve-llm/commit/1da9709
 [cf88431]: https://github.com/anthony-firn/evolve-llm/commit/cf88431
