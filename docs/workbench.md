@@ -280,6 +280,15 @@ Settings → **GitHub** sets what the assistant (in the chat or `pi`) may do:
 - **Push branches and open pull requests freely**: no question, except for a repository's
   default branch and for merging, which always ask.
 
+The page's VM host enforces these, not `gh`: it decides from each request whether it changes
+GitHub (any method but GET or HEAD, a GraphQL mutation, `git-receive-pack`), so a program the
+model writes and runs gets the same rules. A write is refused when committing locally only. It
+goes ahead when the person said yes to `gh`'s question for exactly that push, pull request or
+merge, or (pushing freely) when it creates git objects, moves a branch that is not the default or
+opens a pull request. Anything else asks with the host's own words ("Let gh send DELETE
+/repos/OWNER/NAME on GitHub?"). `tests/vm-host.test.mjs` checks this with requests sent straight
+to the host.
+
 A GitHub token is optional; without one, Pi can clone public repositories (GitHub allows 60 API
 requests an hour without a token). Use a fine-grained token limited to the repositories Pi may
 change, with Contents and Pull requests (read and write) and Actions (read). The token stays in this

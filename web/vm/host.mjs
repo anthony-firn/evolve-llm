@@ -20,6 +20,81 @@ export class Exit {
   }
 }
 
+const REPO = '[\\w.-]+\\/[\\w.-]+';
+
+/**
+ * What a GitHub request changes, decided here whatever program sent it: null for a read, else
+ * {repo, kind, branch?, what}. Kinds: objects (blobs, trees, commits: no branch moves), branch
+ * (create or move one), pr (open a pull request), other (merges, deletes and everything else).
+ */
+export function githubWrite(method, url, body = '') {
+  const m = String(method || 'GET').toUpperCase();
+  const u = new URL(url);
+  const path = u.pathname.replace(/\/+$/, '') || '/';
+  if (/git-receive-pack/i.test(u.pathname + u.search)) return { repo: null, kind: 'other', what: `push with Git (${path})` };
+  if (u.origin !== 'https://api.github.com') return m === 'GET' || m === 'HEAD' ? null : { repo: null, kind: 'other', what: `${m} ${u.origin}${path}` };
+  if (path === '/graphql') {
+    // GraphQL: a query reads; a mutation, or a body that is not understood, may change things.
+    let ops;
+    try {
+      ops = [].concat(m === 'GET' ? { query: u.searchParams.get('query') } : JSON.parse(body));
+    } catch {
+      ops = [{}];
+    }
+    if (ops.every((o) => typeof o?.query === 'string' && !/\b(mutation|subscription)\b/.test(o.query))) return null;
+    return { repo: null, kind: 'other', what: 'change something through the GraphQL API' };
+  }
+  if (m === 'GET' || m === 'HEAD') return null;
+  const r = new RegExp(`^/repos/(${REPO})(/.*)?$`).exec(path);
+  const repo = r ? r[1] : null;
+  const rest = r?.[2] || '';
+  let b;
+  if (repo && m === 'POST' && /^\/git\/(blobs|trees|commits)$/.test(rest)) return { repo, kind: 'objects', what: `upload files and commits to ${repo}` };
+  if (repo && m === 'PATCH' && (b = /^\/git\/refs\/heads\/(.+)$/.exec(rest))) return { repo, kind: 'branch', branch: b[1], what: `move branch ${b[1]} of ${repo}` };
+  if (repo && m === 'POST' && rest === '/git/refs') {
+    let ref = '';
+    try { ref = JSON.parse(body).ref; } catch { /* not a branch */ }
+    if ((b = /^refs\/heads\/(.+)$/.exec(ref || ''))) return { repo, kind: 'branch', branch: b[1], what: `create branch ${b[1]} in ${repo}` };
+  }
+  if (repo && m === 'POST' && rest === '/pulls') return { repo, kind: 'pr', what: `open a pull request on ${repo}` };
+  return { repo, kind: 'other', what: `send ${m} ${path}${u.search}` };
+}
+
+/**
+ * What the person allows by answering yes to a program's question, when it is one of gh's (see
+ * vm/programs/src/bin/gh.rs, allowed()): only the action the question names, and only when the
+ * name comes before any free text, so the question cannot say one thing and grant another.
+ */
+export function grantFor(question) {
+  const q = String(question);
+  if (/[\r\n]/.test(q) || q.length > 600) return null;
+  let m;
+  if ((m = new RegExp(`^Push \\d+ commits? to (${REPO}) branch (\\S+) \\(`).exec(q))) return { kind: 'push', repo: m[1], branch: m[2] };
+  if ((m = new RegExp(`^Open a pull request on (${REPO}): ([^\\s"]+) into ([^\\s"]+), "`).exec(q))) return { kind: 'pr', repo: m[1], head: m[2], base: m[3] };
+  if ((m = new RegExp(`^Merge pull request #(\\d+) "[^"]*" \\([^\\s"]+ into [^\\s"]+\\) on (${REPO}), checks: [^"]*\\?$`).exec(q))) return { kind: 'merge-pr', repo: m[2], n: m[1] };
+  if ((m = new RegExp(`^Merge \\d+ commits? from (\\S+) into (\\S+?)(?: \\(the default branch\\))? on (${REPO}), \\d+ files? changed\\?$`).exec(q))) return { kind: 'merge', repo: m[3], head: m[1], base: m[2] };
+  if ((m = /^GitHub API ([A-Z]+) (\S+)\?$/.exec(q))) return { kind: 'api', method: m[1], path: `/${m[2].replace(/^\/+/, '')}` };
+  return null;
+}
+
+/** Whether grant `g` covers write `w` (a request `method path` with JSON `body`). */
+function covers(g, w, method, path, body) {
+  let b = {};
+  try { b = JSON.parse(body) || {}; } catch { /* not JSON */ }
+  switch (g.kind) {
+    case 'push': return w.repo === g.repo && (w.kind === 'objects' || (w.kind === 'branch' && w.branch === g.branch));
+    case 'objects': return w.repo === g.repo && w.kind === 'objects';
+    case 'pr': return w.repo === g.repo && w.kind === 'pr' && b.head === g.head && b.base === g.base;
+    case 'merge-pr': return method === 'PUT' && path === `/repos/${g.repo}/pulls/${g.n}/merge`;
+    case 'merge': return method === 'POST' && path === `/repos/${g.repo}/merges` && b.head === g.head && b.base === g.base;
+    case 'api': return method === g.method && path === g.path;
+    default: return false;
+  }
+}
+
+/** How long a yes lasts for the program that asked (a push is many requests). */
+const GRANT_MS = 10 * 60 * 1000;
+
 export class Host {
   /** `onOutput(tty, bytes)` receives terminal output; `onExit(pid, code)` each ended program. */
   constructor(vm, { onOutput = () => {}, onExit = () => {}, onChange = () => {} } = {}) {
@@ -36,6 +111,10 @@ export class Host {
     // GitHub access for programs (gh, git): the token stays here; programs never see it.
     this.github = { token: '', autonomy: 1, api: 'https://api.github.com', raw: 'https://raw.githubusercontent.com' };
     this.ask = async () => false;
+    // What the person said yes to, by process (grantFor), and each repository's default branch.
+    this.grants = [];
+    this.defaults = new Map();
+    this.writes = Promise.resolve();
     // Pi on the page runs `pi` tasks: (task, cwd, write(text)) -> exit status.
     this.agent = async (task, cwd, write) => {
       write('pi: the agent is not available here\n');
@@ -46,20 +125,29 @@ export class Host {
     this.computerRun = async () => 127;
   }
 
-  /** One request from a program: only GitHub's API and raw files, with the token for the API. */
-  async fetch(r) {
+  /**
+   * One request from program `pid`: only GitHub's API and raw files, with the token for the API.
+   * Reads pass; a write goes ahead only as the autonomy setting allows (allowWrite).
+   */
+  async fetch(r, pid = 0) {
     try {
       let url = new URL(r.url);
       const api = url.origin === 'https://api.github.com';
       if (!api && url.origin !== 'https://raw.githubusercontent.com') return { error: `${url.origin} is not reachable from the VM` };
+      const method = String(r.method || 'GET').toUpperCase();
+      const body = r.body ? Uint8Array.from(atob(r.body), (c) => c.charCodeAt(0)) : undefined;
+      const write = githubWrite(method, url, body ? dec.decode(body) : '');
+      if (write) {
+        const refused = await this.allowWrite(write, pid, method, url.pathname + url.search, body ? dec.decode(body) : '');
+        if (refused) return { error: refused };
+      }
       // Tests point GitHub at a local fake.
       const base = api ? this.github.api : this.github.raw;
       url = new URL(base.replace(/\/$/, '') + url.pathname + url.search);
       const headers = {};
       for (const [k, v] of Object.entries(r.headers || {})) if (/^(accept|content-type|x-github-api-version)$/i.test(k)) headers[k] = v;
       if (api && this.github.token) headers.Authorization = `Bearer ${this.github.token}`;
-      const body = r.body ? Uint8Array.from(atob(r.body), (c) => c.charCodeAt(0)) : undefined;
-      const res = await fetch(url, { method: r.method || 'GET', headers, body, redirect: 'follow' });
+      const res = await fetch(url, { method, headers, body, redirect: 'follow' });
       const data = new Uint8Array(await res.arrayBuffer());
       let bin = '';
       for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
@@ -67,6 +155,62 @@ export class Host {
     } catch (e) {
       return { error: `network request failed: ${e?.message || e}` };
     }
+  }
+
+  /**
+   * '' when write `w` from `pid` may go ahead, else why not: never when local-only; covered by
+   * what the person said yes to; pushing branches and opening pull requests when autonomy is 2;
+   * otherwise only after the person says yes to a question worded here from the request.
+   * Writes are decided one at a time, so a push asks once.
+   */
+  allowWrite(w, pid, method, path, body) {
+    const decided = this.writes.then(() => this.#allowWrite(w, pid, method, path, body));
+    this.writes = decided.catch(() => {});
+    return decided;
+  }
+
+  async #allowWrite(w, pid, method, path, body) {
+    const level = Number(this.github.autonomy);
+    if (level === 0) return `${w.what}: not allowed (autonomy: local commits only; change it in Settings)`;
+    const now = Date.now();
+    this.grants = this.grants.filter((g) => g.until > now);
+    const g = this.grants.find((g) => g.pid === pid && covers(g, w, method, path, body));
+    if (g) {
+      // A push's yes lasts until its branch moves; the others cover one request.
+      if (g.kind === 'push' ? w.kind === 'branch' : g.kind !== 'objects') this.grants.splice(this.grants.indexOf(g), 1);
+      return '';
+    }
+    if (level >= 2 && (w.kind === 'objects' || w.kind === 'pr')) return '';
+    if (level >= 2 && w.kind === 'branch') {
+      const main = await this.defaultBranch(w.repo);
+      if (main && main !== w.branch) return '';
+    }
+    const name = String(this.vm.argv?.(pid)?.[0] || 'a program').split('/').pop();
+    if (!(await this.ask(`Let ${name} ${w.what} on GitHub?`, pid))) return `${w.what}: declined by the person, so nothing changed on GitHub. Do not try again; tell the person what you did`;
+    if (w.kind === 'objects') this.grants.push({ kind: 'objects', repo: w.repo, pid, until: now + GRANT_MS });
+    return '';
+  }
+
+  /** The person said yes to `question` from `pid`: allow what it names (grantFor). */
+  grant(question, pid) {
+    const g = grantFor(question);
+    if (g) this.grants.push({ ...g, pid, until: Date.now() + GRANT_MS });
+  }
+
+  /** A repository's default branch (null when GitHub cannot say), asked once per repository. */
+  defaultBranch(repo) {
+    if (!this.defaults.has(repo)) {
+      const headers = { Accept: 'application/vnd.github+json', ...(this.github.token && { Authorization: `Bearer ${this.github.token}` }) };
+      const asked = fetch(`${this.github.api.replace(/\/$/, '')}/repos/${repo}`, { headers })
+        .then(async (res) => (res.ok ? (await res.json()).default_branch || null : null))
+        .catch(() => null)
+        .then((b) => {
+          if (!b) this.defaults.delete(repo);
+          return b;
+        });
+      this.defaults.set(repo, asked);
+    }
+    return this.defaults.get(repo);
   }
 
   tick() {
@@ -163,6 +307,7 @@ export class Host {
     }
     this.vm.exit(pid, code);
     this.running.delete(pid);
+    this.grants = this.grants.filter((g) => g.pid !== pid);
     this.changed();
     this.onExit(pid, code);
     return code;
@@ -502,7 +647,7 @@ export class Host {
         check();
         let reqs = JSON.parse(str(reqPtr, reqLen));
         if (!Array.isArray(reqs)) reqs = [reqs];
-        const out = enc.encode(JSON.stringify(await Promise.all(reqs.map((r) => host.fetch(r)))));
+        const out = enc.encode(JSON.stringify(await Promise.all(reqs.map((r) => host.fetch(r, pid)))));
         check();
         host.http.set(pid, out);
         view().setUint32(outLenPtr, out.length, true);
@@ -516,7 +661,9 @@ export class Host {
       },
       ask_user: new WebAssembly.Suspending(async (qPtr, qLen, answerPtr) => {
         check();
-        const yes = await host.ask(str(qPtr, qLen), pid);
+        const question = str(qPtr, qLen);
+        const yes = await host.ask(question, pid);
+        if (yes) host.grant(question, pid);
         check();
         view().setUint32(answerPtr, yes ? 1 : 0, true);
         return 0;
