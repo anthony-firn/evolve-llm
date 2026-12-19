@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import pwd
 import shlex
 import tempfile
 import threading
@@ -14,8 +15,10 @@ spec = importlib.util.spec_from_file_location('local', Path(__file__).with_name(
 local = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(local)
 
-# The real home folder of the account running the tests, quoted for the shell.
-HOME = shlex.quote(str(Path.home()))
+# The home folder of the account running the tests, from the password database ($HOME can point
+# anywhere), and quoted for the shell.
+REAL_HOME = pwd.getpwuid(os.getuid()).pw_dir
+HOME = shlex.quote(REAL_HOME)
 
 
 class LocalTests(unittest.TestCase):
@@ -61,6 +64,7 @@ class LocalTests(unittest.TestCase):
 
     def test_isolation(self):
         # The home folder of whoever runs the tests must not be visible inside the sandbox.
+        self.assertTrue(os.path.isdir(REAL_HOME), REAL_HOME)
         result = self.c.operation('exec', {'command': f'printf "ok" > made.txt; test ! -e /etc/passwd && test ! -e {HOME} && python3 -c "import socket; s=socket.socket(); s.settimeout(1); s.connect((chr(49)+chr(46)+chr(49)+chr(46)+chr(49)+chr(46)+chr(49),443))"'})
         self.assertNotEqual(result['code'], 0)
         self.assertIn('Network is unreachable', result['stderr'])
@@ -231,6 +235,7 @@ class ProjectTests(unittest.TestCase):
             self.p.sync({'repo': 'demo/app', 'commit': self.commit, 'files': files, 'contents': {'new.txt': base64.b64encode(b'tampered').decode()}})
 
     def test_commands_are_sandboxed_streamed_and_approved_once_an_hour(self):
+        self.assertTrue(os.path.isdir(REAL_HOME), REAL_HOME)
         code, out = self.run_to_end('cat README.md; echo home=$HOME; touch .git/planted 2>&1 | grep -o "Read-only file system"; '
                                     f'test -e {HOME} || echo no-home; python3 -c "import socket; socket.create_connection((\'1.1.1.1\', 443), 1)" 2>&1 | tail -1; exit 3')
         self.assertEqual(code, 3)
