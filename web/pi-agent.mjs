@@ -3,7 +3,7 @@ import { Agent } from '@earendil-works/pi-agent-core';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { attemptedToolCall, parseToolCalls, schemaTypes, stripToolCalls } from './tools.js';
 import { checkKind, pythonCheckCommand, syntaxNote } from './syntax-check.mjs';
-import { needsConsent, namedSite } from './network.js';
+import { needsConsent, namedSite, providerText } from './network.js';
 
 export const PI_VERSION = '1.5.1';
 const LIMITS = { turns: 10, repairs: 2, calls: 12, result: 6000 };
@@ -554,7 +554,7 @@ export function createPiTask({ turn, workspace, network, onEvent = () => {}, mod
       }
     }
     else if(['preview','browser_test'].includes(name)){if(!preview)throw new Error('Preview is unavailable.');if(name==='preview'&&pendingChangeError)throw new Error('A file change failed. Read the file and correct the failed write or edit before final preview.');result=await preview(args.path,{signal,smoke:name==='browser_test'});if(name==='preview'&&result.ok===true)completedPreview=true;}
-    else{const no=name==='open_url'?await checkUrl(String(args.url||'')):'';if(no)result={text:no,sources:[]};else{result=await network.run(name,args,signal);webCalls++;seenText.push(String(result.text||''));for(const src of result.sources||[]){const list=name==='open_url'?opened:found;if(src.url&&!list.includes(src.url))list.push(src.url);}}}
+    else{const no=name==='open_url'?await checkUrl(String(args.url||'')):'';if(no)result={text:no,sources:[]};else{result=await network.run(name,args,signal);webCalls++;seenText.push(providerText(result));for(const src of result.sources||[]){const list=name==='open_url'?opened:found;if(src.url&&!list.includes(src.url))list.push(src.url);}}}
     const {now,check,...rest}=result||{};
     const changed=name==='edit'&&now?`${JSON.stringify(rest)}\nThose lines now read:\n${now}${unreachable(now)?`\nNote: ${unreachable(now)}`:''}`:JSON.stringify(rest);
     const full=name==='read'?`File: ${args.path}\n${result.text}`:name==='bash'&&linux?shellText(result):['write','edit'].includes(name)?changed+(check?`\n${check}`:''):JSON.stringify(result);

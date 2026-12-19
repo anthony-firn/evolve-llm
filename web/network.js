@@ -52,6 +52,14 @@ export function needsConsent(url, { person = [], found = [], seen = [] } = {}) {
   if (u.search.length + u.hash.length > 64 || u.pathname.length > 120) return 'the address is long, and the assistant wrote part of it';
   return '';
 }
+/**
+ * The text of a web tool's result that may vouch for addresses (needsConsent's `seen`): only what
+ * a provider returned (results, a page), never the tool's own message (no results, no article, an
+ * error), which can repeat what the model asked for.
+ */
+export function providerText(result) {
+  return result?.sources?.length ? String(result.text || '') : '';
+}
 /** Whether the person named the site of `url` in their messages (`person`, as needsConsent). */
 export function namedSite(url, person = []) {
   try { return !needsConsent(url, { person, found: null }); } catch { return false; }

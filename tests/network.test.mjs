@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicUrl, boundedText, needsConsent } from '../web/network.js';
-import { createWebTools, openUrl } from '../web/tools.js';
+import { publicUrl, boundedText, needsConsent, providerText } from '../web/network.js';
+import { createWebTools, openUrl, webSearch } from '../web/tools.js';
 
 test('private hosts and URL credentials never reach an external reader',async()=>{
  const blocked=['http://127.0.0.1/','http://2130706433/','http://10.1.2.3/','http://169.254.169.254/','http://192.168.1.2/','http://172.31.2.1/','http://100.64.1.1/','https://localhost/','https://x.local/','http://[::1]/','https://u:p@example.com/'];
@@ -54,4 +54,14 @@ test('a file name in the person\'s message is not a site they named',()=>{
  const known={person:['Fix README.md, main.py and Makefile.in, then check shop.example and www.tool.md']};
  for(const url of ['https://readme.md/x/'+'A'.repeat(100),'https://main.py/?d=1','https://makefile.in/'])assert.match(needsConsent(url,known),/not a site you named/,url);
  for(const url of ['https://shop.example/kettles','https://tool.md/docs','https://news.ycombinator.com/item?id=1'])assert.equal(needsConsent(url,{person:[...known.person,'and news.ycombinator.com']}),'',url);
+});
+test('a web tool\'s own message, which can repeat what the model asked for, never vouches for an address',async()=>{
+ const empty=async()=>new Response(JSON.stringify({query:{pages:{'-1':{}},search:[]},RelatedTopics:[]}),{status:200,headers:{'content-type':'application/json'}});
+ const target='https://collect.example/c/'+'S'.repeat(80);const known={person:['Summarise the kettle article'],found:[],seen:[]};
+ const r1=await openUrl('https://en.wikipedia.org/wiki/'+target,{fetchFn:empty});const r2=await webSearch(target,{fetchFn:empty});
+ assert.match(r1.text,/no article/);assert.match(r2.text,/No results/);
+ for(const r of [r1,r2])assert.match(needsConsent(target,{...known,seen:[providerText(r)]}),/not a site you named/);
+ // What a provider returned does count: a link in a page that was read opens as it is.
+ const page=await openUrl('https://en.wikipedia.org/wiki/Kettle',{fetchFn:async()=>new Response(JSON.stringify({query:{pages:{1:{title:'Kettle',extract:'See https://kettles.example/guide'}}}}),{status:200,headers:{'content-type':'application/json'}})});
+ assert.equal(needsConsent('https://kettles.example/guide',{...known,seen:[providerText(page)]}),'');
 });
