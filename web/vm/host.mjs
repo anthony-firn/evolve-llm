@@ -64,9 +64,9 @@ export function githubWrite(method, url, body = '') {
   const r = new RegExp(`^/repos/(${REPO})(/.*)?$`).exec(path);
   const repo = r ? r[1] : null;
   const rest = r?.[2] || '';
-  // A path or branch spelled another way (percent-encoded, doubled or trailing slashes) may name
+  // A path or branch spelled another way (percent-encoded, doubled or trailing slashes, ;) may name
   // another branch on GitHub than it seems to here, so it is only sent with a yes. gh never does.
-  const odd = (t) => /%|\/\/|\/$|^\//.test(t);
+  const odd = (t) => /[%;]|\/\/|\/$|^\//.test(t);
   if (odd(u.pathname.slice(1))) return { repo, kind: 'other', what: `send ${m} ${u.pathname}${u.search}` };
   let b;
   if (repo && m === 'POST' && /^\/git\/(blobs|trees|commits)$/.test(rest)) return { repo, kind: 'objects', what: `upload files and commits to ${repo}` };
@@ -81,7 +81,7 @@ export function githubWrite(method, url, body = '') {
     let ref = '';
     try { ref = JSON.parse(body).ref; } catch { /* not a branch */ }
     if ((b = /^refs\/heads\/(.+)$/.exec(ref || '')) && !odd(b[1])) return { repo, kind: 'branch', branch: b[1], what: `create branch ${b[1]} in ${repo}` };
-    if (typeof ref === 'string') return { repo, kind: 'other', what: `send ${m} ${path} (ref ${ref.slice(0, 200)})` };
+    if (typeof ref === 'string') return { repo, kind: 'other', what: `send ${m} ${path} (ref ${ref.replace(/\s+/g, ' ').trim().slice(0, 200)})` };
   }
   if (repo && m === 'POST' && rest === '/pulls') return { repo, kind: 'pr', what: `open a pull request on ${repo}` };
   return { repo, kind: 'other', what: `send ${m} ${path}${u.search}` };

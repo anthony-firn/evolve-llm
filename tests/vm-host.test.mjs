@@ -197,6 +197,10 @@ test('a branch spelled another way (percent-encoded, doubled slashes) is not tak
   assert.equal(asked.length, 7);
   assert.ok(asked.every((q) => /^Let evil send (PATCH|POST) /.test(q)), asked.join('\n'));
   assert.ok(!sent.some((s) => !s.startsWith('GET')), sent.join('\n'));
+  // A ref is shown on one line, and a branch with a parameter (;x) is not taken as a branch.
+  const shown = githubWrite('POST', new URL('https://api.github.com/repos/demo/app/git/refs'), JSON.stringify({ ref: 'refs/tags/v1\n\nThis only adds a tag.\t ok', sha: 'x' }));
+  assert.equal(shown.what, 'send POST /repos/demo/app/git/refs (ref refs/tags/v1 This only adds a tag. ok)');
+  assert.equal(githubWrite('PATCH', new URL('https://api.github.com/repos/demo/app/git/refs/heads/main;x'), '{"sha":"a"}').kind, 'other');
   // gh's own pushes are spelled plainly and still pass.
   assert.deepEqual(githubWrite('PATCH', new URL('https://api.github.com/repos/demo/app/git/refs/heads/feature/x')), { repo: 'demo/app', kind: 'branch', branch: 'feature/x', what: 'move branch feature/x of demo/app' });
 });
