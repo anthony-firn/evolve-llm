@@ -5,7 +5,7 @@ import { assistantWithCalls, nativeToolFormat, toolResult, toolTransport } from 
 import { openModelReaders, storageError } from './model-readers.mjs';
 import { RangeCache, RemoteModel } from './remote-reader.mjs';
 import { CHUNK as SWARM_CHUNK, MANIFESTS, Manifests } from './swarm-protocol.mjs';
-import { needsConsent, providerText } from './network.js';
+import { needsConsent, vouched } from './network.js';
 import { PIECE, fetchChecked, storedChecked, packPieces, sourcesFor, unpackPieces } from './mirrors.mjs';
 
 const manifests = new Manifests(MANIFESTS);
@@ -731,8 +731,9 @@ async function generate({ messages, options, sampler, maxTokens, internet }) {
         let why = '';
         if (c.name === 'open_url') try { why = needsConsent(String(c.args.url || ''), known); } catch { /* openUrl says why */ }
         const res = why ? { text: `Not opened: ${why}. A site sees the address it is asked for, so only addresses from the person's messages or the search results are read. Ask the person to paste the address if they want it read.`, sources: [] } : await runTool(c, tools);
-        known.found.push(...res.sources.map((s) => s.url));
-        known.seen.push(providerText(res));
+        const v = vouched(res, c.args);
+        known.found.push(...v.sources.map((s) => s.url));
+        known.seen.push(v.text);
         post('tool-result', { ...c, sources: res.sources });
         msgs.push(toolResult(ids[i], c.name, res.text));
       }

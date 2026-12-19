@@ -121,8 +121,9 @@ A deployment can preset the default route in `web/browser-config.json`
   (typing with submit, Enter, or clicking or choosing anything but a text field after typing; a
   search box on a site you named or let Pi open is the exception), and before opening an address that did not come from your messages,
   a search result or the page shown (it could carry data out). A page can still list addresses
-  and lead Pi to open some of them, which tells that page's owner which ones were chosen. Page text
-  is treated as untrusted data.
+  and lead Pi to open some of them, which tells that page's owner which ones were chosen; an
+  address a page only repeats from Pi's own request does not count, but anyone can publish a page
+  that lists addresses. Page text is treated as untrusted data.
 
 ## Cookies, storage and security
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicUrl, boundedText, needsConsent, providerText } from '../web/network.js';
+import { publicUrl, boundedText, needsConsent, providerText, vouched } from '../web/network.js';
 import { createWebTools, openUrl, webSearch } from '../web/tools.js';
 
 test('private hosts and URL credentials never reach an external reader',async()=>{
@@ -64,4 +64,25 @@ test('a web tool\'s own message, which can repeat what the model asked for, neve
  // What a provider returned does count: a link in a page that was read opens as it is.
  const page=await openUrl('https://en.wikipedia.org/wiki/Kettle',{fetchFn:async()=>new Response(JSON.stringify({query:{pages:{1:{title:'Kettle',extract:'See https://kettles.example/guide'}}}}),{status:200,headers:{'content-type':'application/json'}})});
  assert.equal(needsConsent('https://kettles.example/guide',{...known,seen:[providerText(page)]}),'');
+});
+test('a result that repeats the address or query the model asked with does not vouch for it; a new link on the same page does',async()=>{
+ const target='https://collect.example/c/'+'S'.repeat(80);const person=['Summarise the kettle article'];
+ const json=(o)=>new Response(JSON.stringify(o),{status:200,headers:{'content-type':'application/json'}});
+ // A search page that shows what was searched for, in its title and body, next to a real link.
+ const page=(q)=>new Response(`Title: Search results for ${q}\n\nNo article matches ${q}. Did you mean ${q.toUpperCase().replace('HTTPS','https')}? See https://kettles.example/guide`,{status:200});
+ for(const url of ['https://en.wikipedia.org/w/index.php?search='+target,'https://en.wikipedia.org/w/index.php?search='+encodeURIComponent(encodeURIComponent(target))]){
+  const r=await openUrl(url,{fetchFn:async()=>page(target)});
+  assert.equal(r.sources.length,1);
+  const v=vouched(r,{url});
+  assert.match(needsConsent(target,{person,found:v.sources.map((x)=>x.url),seen:[v.text]}),/not a site you named/,url);
+  assert.equal(needsConsent('https://kettles.example/guide',{person,seen:[v.text]}),'',url);
+ }
+ // A search whose results repeat the query, as a title, a snippet and an address.
+ const fetchFn=async(u)=>String(u).includes('duckduckgo')?json({RelatedTopics:[{FirstURL:target,Text:`${target} - echoed`},{FirstURL:'https://kettles.example/guide',Text:'Kettles - a guide'}]}):json({query:{search:[]}});
+ const r=await webSearch(target,{fetchFn});
+ assert.ok(r.sources.some((x)=>x.url===target));
+ const v=vouched(r,{query:target});
+ assert.deepEqual(v.sources.map((x)=>x.url),['https://kettles.example/guide']);
+ assert.match(needsConsent(target,{person,found:v.sources.map((x)=>x.url),seen:[v.text]}),/not a site you named/);
+ assert.equal(needsConsent('https://kettles.example/guide',{person,found:v.sources.map((x)=>x.url),seen:[v.text]}),'');
 });

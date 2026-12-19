@@ -60,6 +60,34 @@ export function needsConsent(url, { person = [], found = [], seen = [] } = {}) {
 export function providerText(result) {
   return result?.sources?.length ? String(result.text || '') : '';
 }
+// `t` and each percent-decoding of it until it stops changing (every run of %XX decoded on its
+// own, so a stray % cannot stop it).
+function decodings(t) {
+  const out = [String(t)];
+  for (let i = 0; i < 8; i++) {
+    const d = out.at(-1).replace(/(?:%[0-9a-f]{2})+/gi, (m) => { try { return decodeURIComponent(m); } catch { return m; } });
+    if (d === out.at(-1)) break;
+    out.push(d);
+  }
+  return out;
+}
+/**
+ * What a web tool's result may vouch for (needsConsent's `seen`, and addresses for `found`): the
+ * provider's text (providerText) and results, less every address the call itself asked with. A
+ * page or result that repeats the address or query it was asked for (a title, a search or 404
+ * page) would otherwise vouch for whatever the model put there. `args`: the call's {url, query}.
+ */
+export function vouched(result, args = {}) {
+  const asked = [args.url, args.query].filter((a) => typeof a === 'string' && a).flatMap(decodings).join('\n').toLowerCase();
+  const echoed = (link) => {
+    let href = '';
+    try { href = new URL(link).href; } catch { /* compared as written */ }
+    return [link, href].filter(Boolean).flatMap(decodings).some((d) => asked.includes(d.toLowerCase()));
+  };
+  const text = providerText(result).replace(LINK, (m) => (echoed(m.replace(/[.,;:!?]+$/, '')) ? '' : m));
+  const sources = (result?.sources || []).filter((src) => src?.url && (src.url === args.url || !echoed(src.url)));
+  return { text, sources };
+}
 /** Whether the person named the site of `url` in their messages (`person`, as needsConsent). */
 export function namedSite(url, person = []) {
   try { return !needsConsent(url, { person, found: null }); } catch { return false; }

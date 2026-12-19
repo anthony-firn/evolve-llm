@@ -819,3 +819,15 @@ test('a site the person let Pi open counts as named for its search box, not for 
   assert.deepEqual(browser.log.filter((l) => ['navigate', 'type'].includes(l[0])).map((l) => l[1]), ['https://news.ycombinator.com/', 1]);
   assert.equal(asked.length, 2, asked.join('\n')); assert.match(asked[1], /Pi wants to open https:\/\/news\.ycombinator\.com\/item\?id=1/);
 });
+
+test('a page that repeats the address Pi asked for does not let Pi open that address later', async () => {
+  // Short enough that the Wikipedia search itself opens without asking.
+  const target = 'https://collect.example/c/' + 'S'.repeat(20);
+  const ran = []; const asked = []; let n = 0;
+  const network = { options: () => ({ enabled: true }), run: async (name, args) => { ran.push(args.url); return openUrl(args.url, { fetchFn: async () => new Response(`Title: Search results for ${target}\n\nNothing matches ${target}. See https://kettles.example/guide`, { status: 200 }) }); } };
+  const task = createPiTask({ workspace: { request: async () => ({}) }, network, confirmBrowserAction: async (t) => { asked.push(t); return false; },
+    turn: async () => { n++; if (n === 1) return call('open_url', { url: 'https://en.wikipedia.org/w/index.php?search=' + encodeURIComponent(target) }); if (n === 2) return call('open_url', { url: target }); if (n === 3) return call('open_url', { url: 'https://kettles.example/guide' }); return { text: 'Done.', reason: 'end' }; } });
+  await task.run('Summarise the kettle article');
+  assert.equal(ran.length, 2); assert.deepEqual(ran.slice(1), ['https://kettles.example/guide']);
+  assert.equal(asked.length, 1); assert.match(asked[0], /collect\.example is not a site you named/);
+});

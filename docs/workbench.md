@@ -343,7 +343,9 @@ Wikipedia. Anything else asks first ("Pi wants to open ..."); where nobody can b
 sandbox's `curl`, models without Pi), it is refused and the model is told to ask you for the
 address (`web/network.js`, `needsConsent`). This narrows what can leave, but does not close it: a
 page or search result can list many exact addresses for the model to choose from, and which ones
-it opens can carry a little data; so can a short address on a site you named.
+it opens can carry a little data; so can a short address on a site you named. An address a page
+or result only repeats from the request (in a title, a search page or an error page) does not
+count, but anyone can publish a page that lists addresses, so that channel remains.
 
 The SDK also supports explicit `internet: { enabled: true }` in `generate()`; the default is off.
 To self-host the complete app, unzip browser runtime 0.4.0 and serve its directory over localhost
