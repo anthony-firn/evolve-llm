@@ -21,3 +21,4 @@ node_modules
 
 /web/local-pi-agent.bundle.mjs
 __pycache__/
+*.pyc
