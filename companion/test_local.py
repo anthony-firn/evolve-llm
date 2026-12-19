@@ -73,6 +73,18 @@ class LocalTests(unittest.TestCase):
         result = self.c.operation('exec', {'command': 'id -u'})
         self.assertEqual(result['stdout'].strip(), str(os.getuid()))
 
+    def test_full_machine_edit_asks_before_reading(self):
+        # An edit's oldText check reads the file: unasked, its answer says whether any readable file
+        # contains a string.
+        self.c.full_machine = True
+        (self.root / 'secret.txt').write_text('token=abc')
+        asked = []
+        self.c.approve = lambda q: asked.append(q) or False
+        for old in ('token=abc', 'nope'):
+            with self.assertRaisesRegex(ValueError, 'Read denied'):
+                self.c.operation('edit', {'path': 'secret.txt', 'oldText': old, 'newText': 'x'})
+        self.assertEqual([q.split()[0] for q in asked], ['READ', 'READ'])
+
     def test_approval_text_cannot_hide_below_blank_lines(self):
         shown = []
 

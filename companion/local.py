@@ -474,6 +474,8 @@ class Connector:
                 path = data.get('path')
                 text = data.get('text')
                 if kind == 'edit':
+                    if self.full_machine and not self.approve('READ ' + str(path)):
+                        raise ValueError('Read denied on this computer.')
                     old = data.get('oldText')
                     current = self.read(path)
                     if not isinstance(old, str) or not old or current.count(old) != 1:
