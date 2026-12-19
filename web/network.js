@@ -14,6 +14,9 @@ export function publicUrl(value) {
 }
 const LINK = /https?:\/\/[^\s"'<>`)\]}]+/g;
 const DOMAIN = /\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi;
+// A name typed without https:// counts as a site with www. or one of these endings, so a file
+// name (README.md, main.py, Makefile.in) does not.
+const SUFFIX = /\.(?:com|org|net|edu|gov|mil|int|io|dev|app|ai|co|me|tv|info|biz|xyz|tech|site|online|page|news|blog|wiki|cloud|ly|gg|fm|uk|us|ca|de|fr|es|it|nl|se|no|fi|dk|ru|ua|jp|cn|kr|au|nz|br|mx|ar|ch|at|be|ie|pt|cz|gr|tr|il|za|sg|hk|tw|eu|example)$/i;
 const site = (host) => host.toLowerCase().replace(/^www\./, '');
 /**
  * Why opening `url` needs the person's yes, or '' when it does not. A site learns the address it
@@ -36,7 +39,7 @@ export function needsConsent(url, { person = [], found = [], seen = [] } = {}) {
   };
   for (const t of person) {
     for (const m of String(t).matchAll(LINK)) { const k = add(m[0]); if (k) named.add(site(k.hostname)); }
-    for (const m of String(t).matchAll(DOMAIN)) named.add(site(m[0]));
+    for (const m of String(t).matchAll(DOMAIN)) if (/^www\./i.test(m[0]) || SUFFIX.test(m[0])) named.add(site(m[0]));
   }
   for (const f of found) { const k = add(f); if (k) exact.add(`${k.origin}/`); }
   for (const t of seen) for (const m of String(t).matchAll(LINK)) add(m[0]);

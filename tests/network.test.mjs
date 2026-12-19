@@ -50,3 +50,8 @@ test('a site from the search results or a page opened gives its exact addresses 
  assert.match(needsConsent(`https://${'x'.repeat(50)}.docs.example/`,named),/not a site you named/);
  assert.match(needsConsent('https://secret:value@docs.example/',named),/not a site you named/);
 });
+test('a file name in the person\'s message is not a site they named',()=>{
+ const known={person:['Fix README.md, main.py and Makefile.in, then check shop.example and www.tool.md']};
+ for(const url of ['https://readme.md/x/'+'A'.repeat(100),'https://main.py/?d=1','https://makefile.in/'])assert.match(needsConsent(url,known),/not a site you named/,url);
+ for(const url of ['https://shop.example/kettles','https://tool.md/docs','https://news.ycombinator.com/item?id=1'])assert.equal(needsConsent(url,{person:[...known.person,'and news.ycombinator.com']}),'',url);
+});
