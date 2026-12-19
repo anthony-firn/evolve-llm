@@ -49,7 +49,7 @@ def main():
     a = ap.parse_args()
     out = a.out.resolve()
     env = {**os.environ, "RUSTFLAGS": f"-C target-feature={WASM_FEATURES}"}
-    run("cargo", "build", "--profile", "wasm", "--lib", "--target", "wasm32-unknown-unknown", "--no-default-features", env=env)
+    run("cargo", "build", "--locked", "--profile", "wasm", "--lib", "--target", "wasm32-unknown-unknown", "--no-default-features", env=env)
     want = locked_version("wasm-bindgen")
     have = subprocess.run(["wasm-bindgen", "--version"], capture_output=True, text=True, check=True).stdout.split()[-1]
     if want and have != want:

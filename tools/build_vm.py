@@ -29,10 +29,10 @@ def run(*args, cwd=ROOT, env=None):
 
 def main():
     vm = ROOT / "vm"
-    run("cargo", "build", "--release", "--target", "wasm32-unknown-unknown", "--manifest-path", str(vm / "Cargo.toml"))
+    run("cargo", "build", "--locked", "--release", "--target", "wasm32-unknown-unknown", "--manifest-path", str(vm / "Cargo.toml"))
     run("wasm-bindgen", str(vm / "target/wasm32-unknown-unknown/release/evolve_vm.wasm"), "--target", "web", "--no-typescript", "--out-dir", str(OUT / "kernel"))
     progs = vm / "programs"
-    run("cargo", "build", "--release", "--target", "wasm32-wasip1", "--manifest-path", str(progs / "Cargo.toml"))
+    run("cargo", "build", "--locked", "--release", "--target", "wasm32-wasip1", "--manifest-path", str(progs / "Cargo.toml"))
     (OUT / "bin").mkdir(parents=True, exist_ok=True)
     for name in ("sh", "utils", "gh", "pi"):
         shutil.copy(progs / f"target/wasm32-wasip1/release/{name}.wasm", OUT / "bin" / f"{name}.wasm")

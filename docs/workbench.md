@@ -365,7 +365,7 @@ python3 tests/workbench_browser_test.py --runtime web
 python3 tests/chat_development_browser_test.py --runtime web   # the main chat, Chrome (VM) and Firefox (sandbox)
 ```
 
-The browser test requires Python Playwright and its Chromium installation. It uses production
+The browser test requires Python Playwright (pinned with hashes in `tests/browser-requirements.txt`) and its Chromium installation. It uses production
 CSP, the actual compiled shell and actual Pi core with a scripted model transport, so it does
 not download weights. A local Chrome/Qwen3 0.6B GPU smoke test separately verified a two-tool
 write/read loop; this is functional evidence, not a model accuracy benchmark.
