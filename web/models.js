@@ -44,7 +44,7 @@ export const MODELS = [
   { id: 'qwen3-vl-2b', name: 'Qwen3-VL 2B', maker: 'Qwen', repo: 'Qwen/Qwen3-VL-2B-Instruct-GGUF',
     file: 'Qwen3VL-2B-Instruct-Q4_K_M.gguf', bytes: 1107409952, sha256: '089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae', quant: 'Q4_K_M',
     note: 'Sees images: reads screenshots and pictures. Downloads its image encoder too.', speed: 53.1,
-    vision: { file: 'mmproj-Qwen3VL-2B-Instruct-F16.gguf', bytes: 819394848 }, ...APACHE },
+    vision: { file: 'mmproj-Qwen3VL-2B-Instruct-F16.gguf', bytes: 819394848, sha256: 'c3d5afbef5287953acd57b4043d2269456e5761a4eaccb3b71b062996970aea5' }, ...APACHE },
 ];
 
 /** For `name-00001-of-00004.gguf`, every part's path; null for a single file. */

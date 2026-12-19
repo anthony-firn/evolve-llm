@@ -152,7 +152,7 @@ function catalogEntry(m) {
   const stream = Boolean(m.stream) && !cachedEntry(key)?.complete;
   // Streamed models always list their parts: each part's SHA-256 names its swarm.
   // A vision model's image encoder is stored beside it, under the model's key.
-  const vision = m.vision ? { key: `${key}.vision`, file: m.vision.file, url: hfUrl(m.vision.repo || m.repo, m.vision.file), bytes: m.vision.bytes } : null;
+  const vision = m.vision ? { key: `${key}.vision`, file: m.vision.file, url: hfUrl(m.vision.repo || m.repo, m.vision.file), bytes: m.vision.bytes, sha256: m.vision.sha256 || null } : null;
   return { kind: 'hf', id: m.id, key, repo: m.repo, file: m.file, revision: 'main', url: hfUrl(m.repo, m.file), bytes: m.bytes, sha256: m.sha256 || null, name: m.name,
     resolve: split || stream, stream, vision, mirrors: state.settings.mirrors !== false };
 }
@@ -202,7 +202,8 @@ function renderModels() {
   for (const c of state.cache.models) {
     if (ALL.some((m) => cacheKey(m.repo, m.file) === c.key)) continue;
     const running = state.loaded?.key === c.key;
-    const entry = { kind: 'hf', id: c.key, key: c.key, repo: c.repo, file: c.file, revision: c.revision || 'main', url: c.url, bytes: c.bytes, name: c.file, parts: c.parts?.length > 1 ? c.parts.map((p) => ({ ...p, url: hfUrl(c.repo, p.file, c.revision || 'main') })) : null };
+    // A partial download resumes from Hugging Face's listing, which gives each part's SHA-256.
+    const entry = { kind: 'hf', id: c.key, key: c.key, repo: c.repo, file: c.file, revision: c.revision || 'main', url: c.url, bytes: c.bytes, name: c.file, parts: c.complete && c.parts?.length > 1 ? c.parts.map((p) => ({ ...p, url: hfUrl(c.repo, p.file, c.revision || 'main') })) : null, resolve: !c.complete };
     items.push(el('li', {},
       el('button', { class: 'model', type: 'button', disabled: busy || running, 'aria-current': running ? 'true' : null, onclick: () => startLoad(entry) },
         el('span', { class: 'row' }, el('span', { class: 'name', text: c.file.split('/').pop().replace(/(-\d{5}-of-\d{5})?\.gguf$/i, '') }), el('span', { class: 'size', text: formatBytes(c.bytes) })),
@@ -776,6 +777,10 @@ function onProgress({ phase, loaded, total, rate, part, parts, sources }) {
     setStep('download');
     const left = rate > 0 ? (total - loaded) / rate : 0;
     setProgress(loaded, total, `${formatBytes(loaded)} of ${formatBytes(total)} · ${formatBytes(rate)}/s${left > 1 ? ` · about ${formatDuration(left)} left` : ''}`);
+  } else if (phase === 'verify') {
+    $('loading-step').textContent = parts > 1 ? `Checking part ${part} of ${parts}` : 'Checking the download';
+    setStep('download');
+    setProgress(loaded, total, `Comparing ${formatBytes(total)} with its published SHA-256`);
   } else if (phase === 'connect') {
     $('loading-step').textContent = 'Connecting to Hugging Face';
     setProgress(0, 1, 'This model is read from Hugging Face as it runs, so it is not downloaded first.');

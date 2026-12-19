@@ -71,6 +71,12 @@ announced on Nostr. See [browser.md](browser.md).
   and reads only its share of the model from Hugging Face. The model's working state goes device
   to device over an encrypted WebRTC connection, found through public Nostr relays with a code
   only your devices know. Replies are the same as on one device.
+- **Checks every download.** A downloaded model file must match the SHA-256 published for it (in
+  the catalog, or in Hugging Face's file listing for other models): piece by piece when
+  [evolve-llm-manifests](https://github.com/anthony-firn/evolve-llm-manifests) has its chunk hashes,
+  otherwise by hashing the whole stored file once it is in. A file without a published hash, or
+  one that differs, is not kept. Models read from Hugging Face as they run (not downloaded) are
+  not hashed as a whole.
 - **Shares model pieces between visitors when you let them.** With sharing on (Settings, off by
   default), a model read from Hugging Face comes from other visitors' browsers when they have the
   pieces, over WebRTC, found through public Nostr relays; whatever no visitor has comes from

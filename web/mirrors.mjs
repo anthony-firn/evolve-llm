@@ -3,9 +3,10 @@
 // over several connections per source and written in place, so one slow or failing source only
 // slows its own pieces. A mirror is used only for a file with a published chunk manifest
 // (swarm-protocol.mjs): every piece from it is checked against the manifest before it is written,
-// and a mirror that sends a wrong piece is dropped. Hugging Face itself is trusted as before.
+// and a mirror that sends a wrong piece is dropped. Hugging Face's pieces count as well, and a file
+// not checked piece by piece is hashed as a whole against its published SHA-256 (fetchChecked).
 
-import { CHUNK } from './swarm-protocol.mjs';
+import { CHUNK, fileMatches } from './swarm-protocol.mjs';
 
 /** Bytes per piece: 32 manifest chunks, so each piece is checked as a whole. */
 export const PIECE = 32 * CHUNK;
@@ -138,3 +139,25 @@ export async function fetchPieces({ size, sources, done = new Set(), write, veri
   if (fatal) throw fatal;
   if (remaining > 0) throw lastError || new Error(live() ? 'download stopped' : 'every source failed');
 }
+
+/**
+ * fetchPieces for a file whose SHA-256 (`sha`, hex) is published: with a chunk manifest
+ * (`verify`), each piece is checked as it comes; unless every piece was (none stored before, and
+ * the manifest answered for each), the whole file is hashed once stored, reading it with
+ * `read(offset, length)`. Throws, with `mismatch` set, when it differs. The pin is never skipped.
+ */
+export async function fetchChecked({ sha, verify, read, onCheck, done = new Set(), ...rest }) {
+  if (!/^[0-9a-f]{64}$/.test(sha || '')) throw new Error('no published SHA-256, so the download could not be checked');
+  let checked = Boolean(verify) && !done.size;
+  const each = verify && (async (start, bytes) => {
+    const ok = await verify(start, bytes);
+    if (ok !== true) checked = false;
+    return ok;
+  });
+  await fetchPieces({ ...rest, done, ...(each && { verify: each }) });
+  if (checked || await fileMatches(rest.size, read, sha, onCheck)) return;
+  const e = new Error('the file does not match its published SHA-256');
+  e.mismatch = true;
+  throw e;
+}
+

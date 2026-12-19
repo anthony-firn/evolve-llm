@@ -6,7 +6,7 @@ import { openModelReaders, storageError } from './model-readers.mjs';
 import { RangeCache, RemoteModel } from './remote-reader.mjs';
 import { CHUNK as SWARM_CHUNK, MANIFESTS, Manifests } from './swarm-protocol.mjs';
 import { needsConsent } from './network.js';
-import { PIECE, fetchPieces, packPieces, sourcesFor, unpackPieces } from './mirrors.mjs';
+import { PIECE, fetchChecked, packPieces, sourcesFor, unpackPieces } from './mirrors.mjs';
 
 const manifests = new Manifests(MANIFESTS);
 import { capacityOf, planFill, planSplit } from './split.mjs';
@@ -176,6 +176,10 @@ async function download(entry, { quiet = false, controller = null } = {}) {
     for (let i = 0; i < count; i++) ok &&= (await storedSize(dir, names[i])) === (meta.parts?.[i]?.bytes ?? meta.bytes);
     if (ok) return names;
   }
+  // Every file is checked against its published SHA-256 (models.js, or Hugging Face's listing):
+  // piece by piece with a chunk manifest, else as a whole once it is stored. One without is refused.
+  const unpinned = parts.find((p) => !/^[0-9a-f]{64}$/.test(p.sha256 || ''));
+  if (unpinned) throw new Error(`${unpinned.file || entry.file} has no published SHA-256, so its download could not be checked. Open the file from your device instead.`);
   for (const part of parts) if (!part.bytes) part.bytes = await remoteSize(part.url, controller);
   // Pieces already saved: listed in the record, or (downloads from before pieces) every whole
   // piece below the stored size, which was written front to back.
@@ -212,8 +216,8 @@ async function download(entry, { quiet = false, controller = null } = {}) {
     if (saved[i].size === pieces) continue;
     const handle = await dir.getFileHandle(names[i], { create: true });
     const abort = controller || (downloadAbort = new AbortController());
-    const sha = /^[0-9a-f]{64}$/.test(part.sha256 || '') ? part.sha256 : null;
-    const index = sha && entry.mirrors !== false ? await manifests.index(sha).catch(() => null) : null;
+    const sha = part.sha256;
+    const index = entry.mirrors !== false ? await manifests.index(sha).catch(() => null) : null;
     const verified = Boolean(index && index.size === part.bytes);
     // Checked pieces come from the commit the manifest was made from, so a file re-uploaded
     // under the same name on Hugging Face since then cannot mix into this one.
@@ -228,9 +232,16 @@ async function download(entry, { quiet = false, controller = null } = {}) {
         record.parts[i].pieces = packPieces(saved[i], pieces);
         return writeText(dir, `${key}.json`, JSON.stringify(record));
       };
-      await fetchPieces({
-        size: part.bytes, sources, done: saved[i], signal: abort.signal,
+      await fetchChecked({
+        size: part.bytes, sources, done: saved[i], signal: abort.signal, sha,
         verify: verified ? (start, bytes) => manifests.verify(sha, start / SWARM_CHUNK, Math.ceil((start + bytes.byteLength) / SWARM_CHUNK), bytes).catch(() => null) : undefined,
+        // Without the manifest for every piece, the stored file is hashed as a whole.
+        read: (at, n) => {
+          const b = new Uint8Array(n);
+          access.read(b, { at });
+          return b;
+        },
+        onCheck: quiet ? undefined : (loaded) => post('progress', { phase: 'verify', key, loaded, total: part.bytes, part: i + 1, parts: count }),
         // A write that stops short (or throws) means this browser's storage is full.
         write: (start, bytes) => {
           let wrote;
@@ -258,6 +269,11 @@ async function download(entry, { quiet = false, controller = null } = {}) {
       if (access.getSize() !== part.bytes) throw new Error(FULL);
     } catch (e) {
       if (e?.name === 'AbortError') throw new Error('Download paused. Choose the model again to resume.');
+      if (e?.mismatch) {
+        access.truncate(0);
+        saved[i].clear();
+        throw new Error(`${part.file || entry.file} does not match its published SHA-256, so it was not kept. Choose the model again to download it again.`);
+      }
       if (e?.status) throw new Error(httpError(e.status));
       if (e instanceof TypeError) throw new Error('Could not reach Hugging Face. Check your connection and try again.');
       throw e;

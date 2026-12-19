@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PIECE, fetchPieces, packPieces, parseResolveUrl, sourcesFor, unpackPieces } from '../web/mirrors.mjs';
+import { PIECE, fetchChecked, fetchPieces, packPieces, parseResolveUrl, sourcesFor, unpackPieces } from '../web/mirrors.mjs';
+import { Sha256 } from '../web/swarm-protocol.mjs';
 
 const HF = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf';
 
@@ -111,3 +112,43 @@ test('a wrong piece from Hugging Face itself stops the download, and aborting st
   await assert.rejects(fetchPieces({ size, sources: sourcesFor(HF), write: sink(size).write, fetchFn: server(size).fetchFn, wait: noWait, signal: ac.signal }),
     (e) => e.name === 'AbortError');
 });
+
+test('SHA-256 fed in parts matches Web Crypto at every padding boundary', async () => {
+  for (const n of [0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 4099]) {
+    const data = Uint8Array.from({ length: n }, (_, i) => (i * 31 + 7) % 256);
+    const h = new Sha256();
+    for (let i = 0; i < n; i += 37) h.update(data.subarray(i, i + 37));
+    const want = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), (b) => b.toString(16).padStart(2, '0')).join('');
+    assert.equal(h.hex(), want, `${n} bytes`);
+  }
+});
+
+test('without a manifest for every piece, the whole file is checked against its pin, or refused', async () => {
+  const size = PIECE * 2 + 1000;
+  const file = Uint8Array.from({ length: size }, (_, o) => o % 251);
+  const sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', file)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const hf = (faults) => [{ name: 'Hugging Face', url: HF, connections: 2, trusted: true, ...faults }];
+  const run = async ({ corrupt = false, verify, done, pin = sha } = {}) => {
+    const { fetchFn } = server(size, corrupt ? { [HF]: { corrupt: true } } : {});
+    const s = sink(size);
+    for (const k of done || []) s.out.set(file.subarray(k * PIECE, (k + 1) * PIECE), k * PIECE);
+    let reads = 0;
+    const read = (at, n) => { reads += n; return s.out.subarray(at, at + n); };
+    const r = await fetchChecked({ size, sources: hf(), sha: pin, verify, read, done, write: s.write, fetchFn, wait: noWait }).then(() => 'ok', (e) => (e.mismatch ? 'mismatch' : e.message));
+    return { r, reads };
+  };
+  // The old path took a trusted source's bytes with no check at all when no manifest was found.
+  const { fetchFn } = server(size, { [HF]: { corrupt: true } });
+  await fetchPieces({ size, sources: hf(), write: sink(size).write, fetchFn, wait: noWait });
+  // No manifest: a changed file is refused, the right one is read back once and kept.
+  assert.deepEqual(await run({ corrupt: true }), { r: 'mismatch', reads: size });
+  assert.deepEqual(await run(), { r: 'ok', reads: size });
+  // No pin: refused before anything is fetched.
+  assert.match((await run({ pin: null })).r, /no published SHA-256/);
+  // A manifest that checked every piece: no second pass. One it could not answer for: a full pass.
+  assert.deepEqual(await run({ verify: async (start, bytes) => goodBytes(start, bytes) }), { r: 'ok', reads: 0 });
+  assert.deepEqual(await run({ verify: async (start) => (start === 0 ? null : true) }), { r: 'ok', reads: size });
+  // Pieces stored by an earlier visit are covered by the full pass too.
+  assert.deepEqual(await run({ verify: async () => true, done: new Set([0]) }), { r: 'ok', reads: size });
+});
+
