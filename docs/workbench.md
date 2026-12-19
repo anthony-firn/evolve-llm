@@ -130,7 +130,8 @@ python3 tools/serve_local.py            # http://localhost:8080/play/evolve-llm/
 python3 tools/trace_view.py --follow    # in another terminal
 ```
 
-`serve_local.py` serves the app to this computer only and appends a trace of every chat to
+`serve_local.py` serves the app's folder (nothing outside it) to this computer only, by the
+names localhost and 127.0.0.1, and appends a trace of every chat to
 `~/.cache/evolve-llm/traces/YYYY-MM-DD.jsonl`: each run's request and settings (never the GitHub
 token or API keys), each model turn with its raw output, token counts and time, each tool call and
 result, and each approval. `trace_view.py` prints one line per event (`--full` for whole outputs),

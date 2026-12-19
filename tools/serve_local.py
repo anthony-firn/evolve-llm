@@ -9,8 +9,11 @@ raw output and token counts), tool call and result, and approval is appended to
 
     python3 tools/trace_view.py --follow
 
-Only this computer can connect (127.0.0.1). The page sends its trace only when it was served from
-this computer by this server; the public site and plain static hosting never trace.
+Only this computer can connect (127.0.0.1), by the names localhost, 127.0.0.1 or [::1] (another
+site that points its name here is turned away), and only files under --dir are served, with no
+folder listings. Trace events are taken only from this server's own page. The page sends its trace
+only when it was served from this computer by this server; the public site and plain static hosting
+never trace.
 """
 import argparse
 import datetime

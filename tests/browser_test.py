@@ -13,12 +13,14 @@ import functools
 import json
 import http.server
 import os
+import re
 import shutil
 import tempfile
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -36,10 +38,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         prefix = "/play/evolve-llm/"
-        path = path.split("?", 1)[0]
+        path = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0])
+        root = Path(self.directory).resolve()
         if path.startswith(prefix):
-            return str(Path(self.directory) / path[len(prefix):])
-        return str(Path(self.directory) / "__missing__")
+            # Only files under the folder: "..", absolute paths and links out of it are missing.
+            p = (root / path[len(prefix):].lstrip("/")).resolve()
+            if p == root or root in p.parents:
+                return str(p)
+        return str(root / "__missing__")
+
+    def list_directory(self, path):
+        self.send_error(404)
+
+    # Only this computer, by its own names: a site that points its name at 127.0.0.1 (DNS
+    # rebinding) sends that name, and is turned away.
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if re.sub(r":\d+$", "", self.headers.get("Host") or "") not in ("127.0.0.1", "localhost", "[::1]"):
+            self.send_error(421, "Unexpected Host")
+            return False
+        return True
 
     def end_headers(self):
         self.send_header("Content-Security-Policy", PREVIEW_CSP if "/preview/" in self.path else CSP)
@@ -59,6 +78,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def trace(self):
         if not self.path.split("?", 1)[0].endswith("/__trace"):
             return False
+        # From this server's own page only: another site's page cannot write into the trace.
+        origin = self.headers.get("Origin")
+        if self.command == "POST" and origin and origin != f"http://{self.headers.get('Host')}":
+            self.send_error(403)
+            return True
         if self.command == "POST" and self.trace_file:
             n = min(int(self.headers.get("Content-Length") or 0), 1 << 20)
             try:
