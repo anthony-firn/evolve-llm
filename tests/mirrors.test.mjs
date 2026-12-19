@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PIECE, fetchChecked, fetchPieces, packPieces, parseResolveUrl, sourcesFor, unpackPieces } from '../web/mirrors.mjs';
-import { Sha256 } from '../web/swarm-protocol.mjs';
+import { Sha256, fileMatches } from '../web/swarm-protocol.mjs';
 
 const HF = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf';
 
@@ -152,3 +152,24 @@ test('without a manifest for every piece, the whole file is checked against its 
   assert.deepEqual(await run({ verify: async () => true, done: new Set([0]) }), { r: 'ok', reads: size });
 });
 
+
+test('a stored file whose check did not finish is checked when the download resumes, and pausing stops the check', async () => {
+  const size = PIECE * 2 + 1000;
+  const file = Uint8Array.from({ length: size }, (_, o) => o % 251);
+  const sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', file)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const all = () => new Set([0, 1, 2]);
+  const { fetchFn } = server(size, {});
+  // Every piece is stored but no check passed yet: the file is hashed, and the caller learns it passed.
+  let reads = 0, passed = 0;
+  await fetchChecked({ size, sources: [{ name: 'Hugging Face', url: HF, connections: 2, trusted: true }], sha, done: all(), fetchFn, wait: noWait,
+    read: (at, n) => { reads += n; return file.subarray(at, at + n); }, write: () => {}, onChecked: () => passed++ });
+  assert.deepEqual({ reads, passed }, { reads: size, passed: 1 });
+  // A wrong file never reports a pass.
+  await assert.rejects(fetchChecked({ size, sources: [], sha: 'f'.repeat(64), done: all(), fetchFn, wait: noWait, read: (at, n) => file.subarray(at, at + n), write: () => {}, onChecked: () => passed++ }), (e) => e.mismatch);
+  assert.equal(passed, 1);
+  // Pausing during the check of a large file stops it at the next 8 MB.
+  const big = 64 << 20; const zeros = new Uint8Array(8 << 20); let bigReads = 0;
+  const controller = new AbortController(); setTimeout(() => controller.abort(), 0);
+  await assert.rejects(fileMatches(big, (at, n) => { bigReads++; return zeros.subarray(0, n); }, sha, undefined, controller.signal), { name: 'AbortError' });
+  assert.ok(bigReads < 8, `${bigReads} reads`);
+});

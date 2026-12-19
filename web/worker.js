@@ -203,7 +203,8 @@ async function download(entry, { quiet = false, controller = null } = {}) {
   }
   try { await navigator.storage.persist?.(); } catch { /* best effort */ }
   const record = { url: entry.url, repo: entry.repo, file: entry.file, revision: entry.revision, name: entry.name, bytes: total,
-    parts: parts.map((p, i) => ({ file: p.file, bytes: p.bytes, pieces: packPieces(saved[i], Math.ceil(p.bytes / PIECE)) })),
+    // `checked`: the part passed its SHA-256 check; a part stored in full without it is checked again.
+    parts: parts.map((p, i) => ({ file: p.file, bytes: p.bytes, pieces: packPieces(saved[i], Math.ceil(p.bytes / PIECE)), checked: Boolean(same && meta.parts?.[i]?.checked) })),
     complete: false, started: meta?.started || Date.now() };
   await writeText(dir, `${key}.json`, JSON.stringify(record));
   const t0 = performance.now();
@@ -213,7 +214,8 @@ async function download(entry, { quiet = false, controller = null } = {}) {
   for (let i = 0; i < count; i++) {
     const part = parts[i];
     const pieces = Math.ceil(part.bytes / PIECE);
-    if (saved[i].size === pieces) continue;
+    if (saved[i].size === pieces && record.parts[i].checked) continue;
+    record.parts[i].checked = false;
     const handle = await dir.getFileHandle(names[i], { create: true });
     const abort = controller || (downloadAbort = new AbortController());
     const sha = part.sha256;
@@ -242,6 +244,7 @@ async function download(entry, { quiet = false, controller = null } = {}) {
           return b;
         },
         onCheck: quiet ? undefined : (loaded) => post('progress', { phase: 'verify', key, loaded, total: part.bytes, part: i + 1, parts: count }),
+        onChecked: () => { record.parts[i].checked = true; },
         // A write that stops short (or throws) means this browser's storage is full.
         write: (start, bytes) => {
           let wrote;

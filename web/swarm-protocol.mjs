@@ -176,9 +176,12 @@ export class Sha256 {
 }
 
 /** Whether a `size`-byte file read by `read(offset, length)` (bytes) has SHA-256 `sha` (hex). */
-export async function fileMatches(size, read, sha, onProgress = () => {}) {
+export async function fileMatches(size, read, sha, onProgress = () => {}, signal) {
   const h = new Sha256();
   for (let at = 0; at < size; at += 8 << 20) {
+    // Let other work (a pause) in between blocks.
+    if (at) await new Promise((r) => setTimeout(r, 0));
+    signal?.throwIfAborted();
     h.update(await read(at, Math.min(8 << 20, size - at)));
     onProgress(Math.min(size, at + (8 << 20)));
   }

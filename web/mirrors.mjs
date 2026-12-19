@@ -144,9 +144,10 @@ export async function fetchPieces({ size, sources, done = new Set(), write, veri
  * fetchPieces for a file whose SHA-256 (`sha`, hex) is published: with a chunk manifest
  * (`verify`), each piece is checked as it comes; unless every piece was (none stored before, and
  * the manifest answered for each), the whole file is hashed once stored, reading it with
- * `read(offset, length)`. Throws, with `mismatch` set, when it differs. The pin is never skipped.
+ * `read(offset, length)`. Throws, with `mismatch` set, when it differs; calls `onChecked()` when
+ * it matches, so a stored file whose check was stopped is checked again. The pin is never skipped.
  */
-export async function fetchChecked({ sha, verify, read, onCheck, done = new Set(), ...rest }) {
+export async function fetchChecked({ sha, verify, read, onCheck, onChecked = () => {}, done = new Set(), ...rest }) {
   if (!/^[0-9a-f]{64}$/.test(sha || '')) throw new Error('no published SHA-256, so the download could not be checked');
   let checked = Boolean(verify) && !done.size;
   const each = verify && (async (start, bytes) => {
@@ -155,7 +156,7 @@ export async function fetchChecked({ sha, verify, read, onCheck, done = new Set(
     return ok;
   });
   await fetchPieces({ ...rest, done, ...(each && { verify: each }) });
-  if (checked || await fileMatches(rest.size, read, sha, onCheck)) return;
+  if (checked || await fileMatches(rest.size, read, sha, onCheck, rest.signal)) return onChecked();
   const e = new Error('the file does not match its published SHA-256');
   e.mismatch = true;
   throw e;
