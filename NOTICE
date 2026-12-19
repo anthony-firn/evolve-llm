@@ -77,3 +77,11 @@ browser/data/public_suffix_list.dat is the Public Suffix List (https://publicsuf
 version 2026-11-13_14-44-35_UTC (commit 71c235dd3f888dd4ecd066817050a7482da710e5), unmodified.
 It is subject to the Mozilla Public License, v. 2.0 (https://mozilla.org/MPL/2.0/). The browser
 engine compiles it in (browser/src/net/policy.rs); that file is its source form.
+
+--------------------------------------------------------------------------------
+
+tests/fixtures/templates/llama3.2.jinja is the chat template published with Meta's Llama 3.2 1B
+Instruct (https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct). It is a test fixture only,
+kept because it is the one template that writes a bare JSON tool call and calls strftime_now.
+Llama 3.2 is licensed under the Llama 3.2 Community License, Copyright (c) Meta Platforms, Inc.
+All Rights Reserved. (https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/LICENSE)
