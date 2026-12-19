@@ -291,10 +291,14 @@ The page's VM host enforces these, not `gh`: it decides from each request whethe
 GitHub (any method but GET or HEAD, a GraphQL mutation, `git-receive-pack`), so a program the
 model writes and runs gets the same rules. A write is refused when committing locally only. It
 goes ahead when the person said yes to `gh`'s question for exactly that push, pull request or
-merge, or (pushing freely) when it creates git objects, moves a branch that is not the default or
-opens a pull request. Anything else asks with the host's own words ("Let gh send DELETE
-/repos/OWNER/NAME on GitHub?"). `tests/vm-host.test.mjs` checks this with requests sent straight
-to the host.
+merge, or (pushing freely) when it creates git objects, moves a branch that is not the default
+without force, or opens a pull request. Anything else asks with the host's own words ("Let gh send
+DELETE /repos/OWNER/NAME on GitHub?"), including forced moves, GraphQL changes (with the operation
+shown) and paths spelled unusually (percent-encoded, doubled slashes). `tests/vm-host.test.mjs`
+checks this with requests sent straight to the host. Not covered: reading is never asked, so
+within a push you approve, files read from another private repository the token can see could be
+included (a token for a single repository prevents this), and any program can use the paired
+computer during a build hour you allowed.
 
 A GitHub token is optional; without one, Pi can clone public repositories (GitHub allows 60 API
 requests an hour without a token). Use a fine-grained token limited to the repositories Pi may
@@ -336,7 +340,9 @@ already read (or that site's front page) or a link on the page shown, or a short
 and fragment up to 64 characters, path up to 120) on a site you named (not its subdomains) or on
 Wikipedia. Anything else asks first ("Pi wants to open ..."); where nobody can be asked (the
 sandbox's `curl`, models without Pi), it is refused and the model is told to ask you for the
-address (`web/network.js`, `needsConsent`).
+address (`web/network.js`, `needsConsent`). This narrows what can leave, but does not close it: a
+page or search result can list many exact addresses for the model to choose from, and which ones
+it opens can carry a little data; so can a short address on a site you named.
 
 The SDK also supports explicit `internet: { enabled: true }` in `generate()`; the default is off.
 To self-host the complete app, unzip browser runtime 0.4.0 and serve its directory over localhost

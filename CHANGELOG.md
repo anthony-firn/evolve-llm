@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
+
+`evolve.http_fetch` now classifies every request to GitHub. Reads (GET, HEAD, GraphQL queries)
+pass as before. A write returns `{error}` when the person keeps commits local, and otherwise goes
+out only after a yes: to `gh`'s own question for exactly that push, pull request or merge, or to
+a question the host asks in its own words. When pushing freely, git objects, pull requests and
+moves of other branches without force pass. Forced moves, GraphQL mutations, and paths that are
+percent-encoded or have doubled slashes always ask. `gh` works as before; a program that wrote to
+GitHub directly now gets a question or an error. See [docs/workbench.md](docs/workbench.md).
+
 ### Browser: the engine identifies itself honestly (breaking)
 
 The embedded browser engine now has one identity. The HTTP `User-Agent` header and

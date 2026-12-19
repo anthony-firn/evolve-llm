@@ -120,8 +120,9 @@ A deployment can preset the default route in `web/browser-config.json`
   that buy, send, post, delete or change an account, before sending what it typed into a page
   (typing with submit, Enter or Space, or clicking a button after typing; a search box on a site
   you named is the exception), and before opening an address that did not come from your messages,
-  a search result or the page shown (it could carry data out). Page text is treated as untrusted
-  data.
+  a search result or the page shown (it could carry data out). A page can still list addresses
+  and lead Pi to open some of them, which tells that page's owner which ones were chosen. Page text
+  is treated as untrusted data.
 
 ## Cookies, storage and security
 
