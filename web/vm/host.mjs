@@ -42,7 +42,7 @@ export function githubWrite(method, url, body = '') {
     try {
       const qs = u.searchParams.getAll('query');
       if (m === 'GET' || m === 'HEAD') ops = qs.length === 1 ? [{ query: qs[0] }] : [{}];
-      else ops = u.search ? [{}] : [].concat(JSON.parse(body));
+      else ops = u.search ? [{ address: u.search }] : [].concat(JSON.parse(body));
     } catch {
       ops = [{}];
     }
@@ -50,6 +50,11 @@ export function githubWrite(method, url, body = '') {
     const shown = ops.map((o) => {
       const q = typeof o?.query === 'string' ? o.query.replace(/\s+/g, ' ').trim() : '';
       const name = typeof o?.operationName === 'string' ? o.operationName : /\b(?:mutation|subscription|query)\s+([_A-Za-z]\w*)/i.exec(q)?.[1];
+      if (o?.address) {
+        let a = o.address;
+        try { a = decodeURIComponent(a).replace(/\s+/g, ' '); } catch { /* shown as sent */ }
+        return `in its address: ${a.length > 200 ? `${a.slice(0, 200)}...` : a}`;
+      }
       return q ? `${name ? `operation ${name.slice(0, 60)}: ` : ''}${q.length > 200 ? `${q.slice(0, 200)}...` : q}` : 'a request it cannot read';
     });
     const more = shown.length > 1 ? ` and ${shown.length - 1} more` : '';

@@ -113,6 +113,7 @@ test('GraphQL by any spelling of its path is checked, and a change shows its ope
   const long = `mutation DropIt { deleteRepository(input: {repositoryId: "${'R'.repeat(300)}"}) { clientMutationId } }`;
   const w = g('POST', 'https://api.github.com/graphql', JSON.stringify({ query: long.replace(/ /g, '\n  ') }));
   assert.equal(w.what, `change something through the GraphQL API (operation DropIt: ${long.slice(0, 200)}...)`);
+  assert.equal(g('POST', 'https://api.github.com/graphql?query=mutation%7Bx%7D', read).what, 'change something through the GraphQL API (in its address: ?query=mutation{x})');
 });
 
 test('local only refuses every write without asking', async () => {
