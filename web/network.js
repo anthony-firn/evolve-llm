@@ -41,6 +41,7 @@ export function needsConsent(url, { person = [], found = [], seen = [] } = {}) {
     for (const m of String(t).matchAll(LINK)) { const k = add(m[0]); if (k) named.add(site(k.hostname)); }
     for (const m of String(t).matchAll(DOMAIN)) if (/^www\./i.test(m[0]) || SUFFIX.test(m[0])) named.add(site(m[0]));
   }
+  if (found === null) return named.has(site(u.hostname)) ? '' : 'not named';
   for (const f of found) { const k = add(f); if (k) exact.add(`${k.origin}/`); }
   for (const t of seen) for (const m of String(t).matchAll(LINK)) add(m[0]);
   if (exact.has(u.href)) return '';
@@ -50,6 +51,10 @@ export function needsConsent(url, { person = [], found = [], seen = [] } = {}) {
   if (!(named.has(host) || wiki) || u.username || u.password || u.port) return `${u.hostname} is not a site you named`;
   if (u.search.length + u.hash.length > 64 || u.pathname.length > 120) return 'the address is long, and the assistant wrote part of it';
   return '';
+}
+/** Whether the person named the site of `url` in their messages (`person`, as needsConsent). */
+export function namedSite(url, person = []) {
+  try { return !needsConsent(url, { person, found: null }); } catch { return false; }
 }
 export function requestOptions(opts = {}) {
   const timeout = AbortSignal.timeout(Math.min(30000, Math.max(1, opts.timeoutMs || 15000)));

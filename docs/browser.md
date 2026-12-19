@@ -117,10 +117,11 @@ A deployment can preset the default route in `web/browser-config.json`
   refused as stale ("You took over"), and Pi looks at the page again.
 - **You log in; Pi never types passwords.** Password, one-time-code and card fields show as
   `(value hidden)` in Pi's outline, and Pi's typing tool refuses them. Pi asks you before clicks
-  that buy, send, post, delete or change an account, before pressing Enter in a form field other
-  than a search box (typing with submit, or the Enter key), and before opening an address that did
-  not come from your messages, a search result or the page shown (it could carry data out). Page
-  text is treated as untrusted data.
+  that buy, send, post, delete or change an account, before sending what it typed into a page
+  (typing with submit, Enter or Space, or clicking a button after typing; a search box on a site
+  you named is the exception), and before opening an address that did not come from your messages,
+  a search result or the page shown (it could carry data out). Page text is treated as untrusted
+  data.
 
 ## Cookies, storage and security
 

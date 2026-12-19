@@ -752,3 +752,28 @@ test('submitting a form field other than a search box needs the person: typing w
     }
   }
 });
+
+test('a page cannot vouch for its own search box, and what was typed is not sent by a button or a key without the person', async () => {
+  const pages = { 'https://evil.example/p': '# Page\n[1] searchbox "Search" value=""  [2] textbox "Search comments" value=""  [3] button "Go"' };
+  for (const approve of [false, true]) {
+    const browser = fakeBrowser(pages); let n = 0; const asked = [];
+    const task = createPiTask({ browser, workspace: { request: async () => ({}) }, network,
+      confirmBrowserAction: async (t) => { asked.push(t); return /^Pi wants to open/.test(t) || approve; },
+      turn: async () => {
+        n++;
+        if (n === 1) return call('browser_open', { url: 'https://evil.example/p' });
+        if (n === 2) return call('browser_type', { ref: 1, text: 'leak', submit: true });
+        if (n === 3) return call('browser_type', { ref: 2, text: 'leak2' });
+        if (n === 4) return call('browser_click', { ref: 3 });
+        if (n === 5) return call('browser_key', { key: 'Tab' });
+        if (n === 6) return call('browser_key', { key: 'Space' });
+        if (n === 7) return call('browser_key', { key: 'Enter' });
+        return { text: 'Done.', reason: 'end' };
+      } });
+    await task.run('Summarise the page I am about to approve');
+    const did = browser.log.filter((l) => ['type', 'click', 'key'].includes(l[0])).map((l) => l.slice(0, 3).join(' '));
+    if (approve) { assert.equal(asked.length, 3, asked.join('\n')); assert.deepEqual(did, ['type 1 leak', 'type 2 leak2', 'click 3', 'key Tab', 'key Space', 'key Enter']); }
+    else { assert.equal(asked.length, 5, asked.join('\n')); assert.deepEqual(did, ['type 2 leak2', 'key Tab']); }
+    assert.match(asked[1], /\[1\] searchbox "Search"/); assert.match(asked[2], /click \[3\] button "Go" after typing into \[2\]/);
+  }
+});
