@@ -120,6 +120,9 @@ engine reaches sites through Tor. A phone can use a computer's GPU, paired compu
 one model, and visitors can opt in to sharing model pieces. See
 [docs/workbench.md](docs/workbench.md) and [docs/browser.md](docs/browser.md).
 
+If you give it a GitHub token, use a fine-grained token for a single repository: the hosted page
+shares its browser storage, where the token is kept, with the other apps on www.evolvetech.dev.
+
 The [agent benchmark](docs/benchmark.md) measures each model together with the app's agent
 loop and tools: eleven tasks, each in two wordings, one greedy run each, exported as
 OpenTelemetry traces. In the first recorded run (2026-12-05) each model did 10 tasks (11 with the
