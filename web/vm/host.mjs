@@ -33,16 +33,27 @@ export function githubWrite(method, url, body = '') {
   const path = u.pathname.replace(/\/+$/, '') || '/';
   if (/git-receive-pack/i.test(u.pathname + u.search)) return { repo: null, kind: 'other', what: `push with Git (${path})` };
   if (u.origin !== 'https://api.github.com') return m === 'GET' || m === 'HEAD' ? null : { repo: null, kind: 'other', what: `${m} ${u.origin}${path}` };
-  if (path === '/graphql') {
-    // GraphQL: a query reads; a mutation, or a body that is not understood, may change things.
+  // GraphQL, however its path is spelled: a query reads; a mutation, or a request that is not
+  // understood (a query in the address of a POST, two queries in one address), may change things.
+  let plain = u.pathname;
+  try { plain = decodeURIComponent(plain); } catch { /* left as it is */ }
+  if (plain.replace(/\/+/g, '/').replace(/(.)\/$/, '$1').toLowerCase() === '/graphql') {
     let ops;
     try {
-      ops = [].concat(m === 'GET' ? { query: u.searchParams.get('query') } : JSON.parse(body));
+      const qs = u.searchParams.getAll('query');
+      if (m === 'GET' || m === 'HEAD') ops = qs.length === 1 ? [{ query: qs[0] }] : [{}];
+      else ops = u.search ? [{}] : [].concat(JSON.parse(body));
     } catch {
       ops = [{}];
     }
-    if (ops.every((o) => typeof o?.query === 'string' && !/\b(mutation|subscription)\b/.test(o.query))) return null;
-    return { repo: null, kind: 'other', what: 'change something through the GraphQL API' };
+    if (ops.every((o) => typeof o?.query === 'string' && !/\b(mutation|subscription)\b/i.test(o.query))) return null;
+    const shown = ops.map((o) => {
+      const q = typeof o?.query === 'string' ? o.query.replace(/\s+/g, ' ').trim() : '';
+      const name = typeof o?.operationName === 'string' ? o.operationName : /\b(?:mutation|subscription|query)\s+([_A-Za-z]\w*)/i.exec(q)?.[1];
+      return q ? `${name ? `operation ${name.slice(0, 60)}: ` : ''}${q.length > 200 ? `${q.slice(0, 200)}...` : q}` : 'a request it cannot read';
+    });
+    const more = shown.length > 1 ? ` and ${shown.length - 1} more` : '';
+    return { repo: null, kind: 'other', what: `change something through the GraphQL API (${shown[0]}${more})` };
   }
   if (m === 'GET' || m === 'HEAD') return null;
   const r = new RegExp(`^/repos/(${REPO})(/.*)?$`).exec(path);

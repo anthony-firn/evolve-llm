@@ -96,6 +96,25 @@ test('every kind of write is a write', () => {
   assert.equal(w('PUT', 'https://raw.githubusercontent.com/demo/app/main/a.txt'), 'other');
 });
 
+test('GraphQL by any spelling of its path is checked, and a change shows its operation', async () => {
+  const g = (m, u, body = '') => githubWrite(m, new URL(u), body);
+  const read = JSON.stringify({ query: '{ viewer { login } }' });
+  assert.equal(g('GET', 'https://api.github.com/graphql?query={viewer{login}}'), null);
+  assert.equal(g('POST', 'https://api.github.com/graphql', read), null);
+  for (const [m, u, body] of [
+    ['GET', 'https://api.github.com/GraphQL?query=mutation{x}'],
+    ['GET', 'https://api.github.com//graphql/?query=mutation{x}'],
+    ['GET', 'https://api.github.com/graph%71l?query=mutation{x}'],
+    ['GET', 'https://api.github.com/graphql?query={viewer{login}}&query=mutation{x}'],
+    ['GET', 'https://api.github.com/graphql'],
+    ['POST', 'https://api.github.com/graphql?query=mutation{x}', read],
+    ['POST', 'https://api.github.com/GRAPHQL', JSON.stringify({ query: 'mutation { x }' })],
+  ]) assert.equal(g(m, u, body)?.kind, 'other', `${m} ${u}`);
+  const long = `mutation DropIt { deleteRepository(input: {repositoryId: "${'R'.repeat(300)}"}) { clientMutationId } }`;
+  const w = g('POST', 'https://api.github.com/graphql', JSON.stringify({ query: long.replace(/ /g, '\n  ') }));
+  assert.equal(w.what, `change something through the GraphQL API (operation DropIt: ${long.slice(0, 200)}...)`);
+});
+
 test('local only refuses every write without asking', async () => {
   const { host, sent, asked } = setup({ autonomy: 0, answer: true });
   const [r] = await guestFetch(host, 7, { method: 'POST', url: 'https://api.github.com/repos/demo/app/git/blobs', body: b64({ content: 'eA==' }) });
