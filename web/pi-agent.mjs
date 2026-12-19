@@ -285,8 +285,13 @@ function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, c
   // Buttons already clicked, by page and label, with what the page said after: a second click
   // (small models go back and click "Add to cart" again and again) is held once and explained.
   const pressed=new Map(), held=new Set();
-  // The element clicked last, for typing without a number (GUI models click a field, then type).
-  let clicked=null;
+  // The element clicked last, for typing without a number (GUI models click a field, then type);
+  // the field last clicked or typed into, for Enter.
+  let clicked=null, focus='';
+  // Enter in a text field other than a search box may send or post what is in it.
+  const submits=f=>/^(textbox|combobox)\b/.test(f)&&!/^\w+ "[^"]*\bsearch/i.test(f);
+  const confirmSubmit=async(what,f)=>typeof confirmBrowserAction==='function'&&await confirmBrowserAction(`Pi wants to ${what} in ${f}, which may send or post it`);
+  const unsent=(what,f)=>`${what} was not done: pressing Enter in ${f} may send or post it, so it needs the person's approval. Tell the person what it would send and ask them to submit it in the browser themselves (or to approve it).`;
   const getClient=async()=>{if(!client){client=typeof browser==='function'?await browser():browser;if(!client)throw new Error('The browser is not available.');}return client;};
   const settle=async(b,ms)=>{if(typeof b.waitForIdle==='function'){try{await b.waitForIdle(ms);}catch{/* a slow page still gets a snapshot */}}};
   const snapshot=async b=>{last=await b.snapshot(snapshotChars);return last;};
@@ -334,7 +339,7 @@ function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, c
     if(ref&&!line&&last)return {ok:false,text:`There is no element [${ref}] in the latest snapshot. Use a number shown there.`,snap:last};
     let action, label;
     if(name==='browser_open'){
-      const url=normalizeBrowserUrl(args.url);label=`Opening ${url}`;
+      const url=normalizeBrowserUrl(args.url);label=`Opening ${url}`;focus='';
       const no=await checkUrl(url,last);if(no)return {ok:false,text:no,snap:last};
       await b.navigate(url);await settle(b,20000);action={ok:true};
     }else if(name==='browser_snapshot'){
@@ -354,7 +359,7 @@ function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, c
         return {ok:true,text:again?`Click [${ref}] was not done again: the request asks for it once, and it is done (the page said: "${pressed.get(key)}"). Go on with the next step.`:`Click [${ref}] was not done: you already clicked ${label0} on this page, and the page then said: "${pressed.get(key)}". Clicking it again would do it a second time. If the request asks for it more than once, click it again; otherwise go on with the next step.`,snap:last};
       }
       action=await b.click(ref);
-      if(action?.ok!==false)clicked={ref,version:null};
+      if(action?.ok!==false){clicked={ref,version:null};focus=line;}
       if(key&&action?.ok!==false){
         await settle(b,action?.navigated?20000:3000);
         const after=await b.snapshot(snapshotChars);
@@ -364,16 +369,19 @@ function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, c
     }else if(name==='browser_type'){
       label=`Type into [${ref}]`;
       if(/^password\b/.test(line))return {ok:false,text:failure(label,'password')};
-      action=await b.type(ref,String(args.text??''),{submit:Boolean(args.submit)});
+      if(args.submit&&submits(line)&&!await confirmSubmit(`type into [${ref}] and press Enter`,`[${ref}] ${line}`))return {ok:false,text:unsent(`Typing into [${ref}] with Enter`,`[${ref}] ${line}`),snap:last};
+      action=await b.type(ref,String(args.text??''),{submit:Boolean(args.submit)});focus=line;
     }else if(name==='browser_select'){
       label=`Select in [${ref}]`;action=await b.select(ref,String(args.value??''));
     }else if(name==='browser_scroll'){
       const screen=Number(last?.viewportHeight)||700;label=`Scroll ${args.direction==='up'?'up':'down'}`;
       action=await b.scroll(Math.round((args.direction==='up'?-1:1)*screen*0.85));
     }else if(name==='browser_key'){
-      label=`Press ${args.key}`;action=await b.key(String(args.key));
+      label=`Press ${args.key}`;
+      if(args.key==='Enter'&&submits(focus)&&!await confirmSubmit('press Enter',focus))return {ok:false,text:unsent('Pressing Enter',focus),snap:last};
+      action=await b.key(String(args.key));
     }else if(name==='browser_back'){
-      label='Back';b.back();await settle(b,15000);action={ok:true};
+      label='Back';focus='';b.back();await settle(b,15000);action={ok:true};
     }
     signal?.throwIfAborted();
     if(action&&action.ok!==false&&name!=='browser_open'&&name!=='browser_back')await settle(b,action.navigated?20000:3000);

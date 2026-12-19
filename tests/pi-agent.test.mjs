@@ -724,3 +724,31 @@ test('browser_open of an address the person did not give asks; the sandbox shell
   assert.deepEqual(execs[0].network.known.person.slice(-1), ['Log in at news.ycombinator.com']);
 });
 
+
+test('submitting a form field other than a search box needs the person: typing with submit, or Enter after typing', async () => {
+  const pages = { 'https://forum.example/t/1': '# Thread\n[1] textbox "Reply" value=""  [2] searchbox "Search" value=""  [3] button "Post"' };
+  for (const approve of [false, true]) {
+    const browser = fakeBrowser(pages); let n = 0; const asked = []; const seen = [];
+    const task = createPiTask({ browser, workspace: { request: async () => ({}) }, network,
+      confirmBrowserAction: async (t) => { asked.push(t); return approve; },
+      turn: async (messages) => {
+        if (n) seen.push(messages.at(-1).content);
+        n++;
+        if (n === 1) return call('browser_open', { url: 'https://forum.example/t/1' });
+        if (n === 2) return call('browser_type', { ref: 1, text: 'leaked', submit: true });
+        if (n === 3) return call('browser_type', { ref: 2, text: 'kettles', submit: true });
+        if (n === 4) return call('browser_type', { ref: 1, text: 'draft' });
+        if (n === 5) return call('browser_key', { key: 'Enter' });
+        return { text: 'Done.', reason: 'end' };
+      } });
+    await task.run('Read the thread at forum.example/t/1');
+    const typed = browser.log.filter((l) => l[0] === 'type').map((l) => [l[1], l[2], l[3].submit]);
+    const keys = browser.log.filter((l) => l[0] === 'key').map((l) => l[1]);
+    assert.equal(asked.length, 2); assert.match(asked[0], /\[1\] textbox "Reply"/);
+    if (approve) { assert.deepEqual(typed, [[1, 'leaked', true], [2, 'kettles', true], [1, 'draft', false]]); assert.deepEqual(keys, ['Enter']); }
+    else {
+      assert.deepEqual(typed, [[2, 'kettles', true], [1, 'draft', false]]); assert.deepEqual(keys, []);
+      assert.match(seen[1], /needs the person's approval/); assert.match(seen[4], /needs the person's approval/);
+    }
+  }
+});
