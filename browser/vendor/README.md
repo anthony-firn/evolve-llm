@@ -49,3 +49,7 @@ Known limits inherited from webtor: the cached consensus is parsed without check
 authorities' signatures (only its age is checked), and there is no onion-service
 support. HTTPS page content is still protected end to end by the engine's own TLS; a forged
 consensus could only choose the relays a circuit uses.
+
+The `rsa` crate stays at 0.9 (RUSTSEC-2023-0071, a timing leak in private-key operations, fixed in
+0.10) until Arti moves to 0.10: even tor-llcrypto 0.49 requires `^0.9.10`. This client never uses
+an RSA private key; it only compares relays' RSA identity fingerprints and verifies RSA signatures.
