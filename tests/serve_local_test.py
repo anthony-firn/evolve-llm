@@ -5,6 +5,7 @@ files under its folder, to this computer's own names, and takes trace events onl
 """
 import http.client
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -82,6 +83,19 @@ class LocalServer(unittest.TestCase):
         status, _ = self.get("/play/evolve-llm/__trace", "POST", event, {"Origin": f"http://127.0.0.1:{self.port}", "Content-Type": "application/json"})
         self.assertEqual(status, 204)
         self.assertEqual(self.trace.read_text().count('"run"'), 1)
+
+    def test_trace_file_is_private(self):
+        # Traces hold whole prompts and tool results: readable by this user only.
+        trace = Path(self.tmp.name) / "traces" / "t.jsonl"
+        p = subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve().parent.parent / "tools" / "serve_local.py"), "--port", "0",
+                              "--dir", str(self.dist), "--trace", str(trace)], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertIn("trace:", p.stdout.readline() + p.stdout.readline())
+            self.assertEqual(trace.stat().st_mode & 0o777, 0o600)
+        finally:
+            p.terminate()
+            p.wait(10)
+            p.stdout.close()
 
 
 if __name__ == "__main__":

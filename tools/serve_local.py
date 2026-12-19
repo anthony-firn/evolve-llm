@@ -35,7 +35,10 @@ def main():
     ap.add_argument("--trace", type=Path, help="trace file (default: today's file in ~/.cache/evolve-llm/traces)")
     a = ap.parse_args()
     trace = a.trace or TRACES / f"{datetime.date.today()}.jsonl"
-    trace.parent.mkdir(parents=True, exist_ok=True)
+    # Whole prompts and tool results: readable by this user only.
+    trace.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    trace.touch(mode=0o600)
+    trace.chmod(0o600)
     Handler.trace_file = str(trace)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), lambda *x, **k: Handler(*x, directory=str(a.dir), **k))
     print(f"Evolve LLM: http://localhost:{a.port}/play/evolve-llm/\ntrace: {trace}", flush=True)
