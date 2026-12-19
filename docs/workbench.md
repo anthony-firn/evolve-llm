@@ -75,8 +75,9 @@ announced on Nostr. See [browser.md](browser.md).
   the catalog, or in Hugging Face's file listing for other models): piece by piece when
   [evolve-llm-manifests](https://github.com/anthony-firn/evolve-llm-manifests) has its chunk hashes,
   otherwise by hashing the whole stored file once it is in. A file without a published hash, or
-  one that differs, is not kept. Models read from Hugging Face as they run (not downloaded) are
-  not hashed as a whole.
+  one that differs, is not kept. A model downloaded before these checks is checked once, the next
+  time it is loaded, when its SHA-256 is known. Models read from Hugging Face as they run (not
+  downloaded) are not hashed as a whole.
 - **Shares model pieces between visitors when you let them.** With sharing on (Settings, off by
   default), a model read from Hugging Face comes from other visitors' browsers when they have the
   pieces, over WebRTC, found through public Nostr relays; whatever no visitor has comes from

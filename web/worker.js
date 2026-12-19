@@ -6,7 +6,7 @@ import { openModelReaders, storageError } from './model-readers.mjs';
 import { RangeCache, RemoteModel } from './remote-reader.mjs';
 import { CHUNK as SWARM_CHUNK, MANIFESTS, Manifests } from './swarm-protocol.mjs';
 import { needsConsent, providerText } from './network.js';
-import { PIECE, fetchChecked, packPieces, sourcesFor, unpackPieces } from './mirrors.mjs';
+import { PIECE, fetchChecked, storedChecked, packPieces, sourcesFor, unpackPieces } from './mirrors.mjs';
 
 const manifests = new Manifests(MANIFESTS);
 import { capacityOf, planFill, planSplit } from './split.mjs';
@@ -174,7 +174,8 @@ async function download(entry, { quiet = false, controller = null } = {}) {
   if (same && meta.complete) {
     let ok = true;
     for (let i = 0; i < count; i++) ok &&= (await storedSize(dir, names[i])) === (meta.parts?.[i]?.bytes ?? meta.bytes);
-    if (ok) return names;
+    // One stored before every file was checked goes on below, where its stored parts are checked.
+    if (ok && storedChecked(meta, parts)) return names;
   }
   // Every file is checked against its published SHA-256 (models.js, or Hugging Face's listing):
   // piece by piece with a chunk manifest, else as a whole once it is stored. One without is refused.

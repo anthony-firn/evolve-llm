@@ -141,6 +141,15 @@ export async function fetchPieces({ size, sources, done = new Set(), write, veri
 }
 
 /**
+ * Whether a stored model's record (`meta`) shows every part of `parts` passed its SHA-256 check.
+ * A download stored before checks has no record of one and is checked once before use; a part
+ * without a published SHA-256 (stored from a pasted link before) has nothing to be checked against.
+ */
+export function storedChecked(meta, parts) {
+  return parts.every((p, i) => meta?.parts?.[i]?.checked === true || !/^[0-9a-f]{64}$/.test(p.sha256 || ''));
+}
+
+/**
  * fetchPieces for a file whose SHA-256 (`sha`, hex) is published: with a chunk manifest
  * (`verify`), each piece is checked as it comes; unless every piece was (none stored before, and
  * the manifest answered for each), the whole file is hashed once stored, reading it with

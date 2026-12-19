@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PIECE, fetchChecked, fetchPieces, packPieces, parseResolveUrl, sourcesFor, unpackPieces } from '../web/mirrors.mjs';
+import { PIECE, fetchChecked, storedChecked, fetchPieces, packPieces, parseResolveUrl, sourcesFor, unpackPieces } from '../web/mirrors.mjs';
 import { Sha256, fileMatches } from '../web/swarm-protocol.mjs';
 
 const HF = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf';
@@ -172,4 +172,13 @@ test('a stored file whose check did not finish is checked when the download resu
   const controller = new AbortController(); setTimeout(() => controller.abort(), 0);
   await assert.rejects(fileMatches(big, (at, n) => { bigReads++; return zeros.subarray(0, n); }, sha, undefined, controller.signal), { name: 'AbortError' });
   assert.ok(bigReads < 8, `${bigReads} reads`);
+});
+
+test('a download stored before every file was checked is checked once before it is used', () => {
+  const pinned = [{ sha256: 'a'.repeat(64) }, { sha256: 'b'.repeat(64) }];
+  assert.equal(storedChecked({ parts: [{ pieces: '' }, { pieces: '' }] }, pinned), false);
+  assert.equal(storedChecked({ parts: [{ checked: true }, {}] }, pinned), false);
+  assert.equal(storedChecked({ parts: [{ checked: true }, { checked: true }] }, pinned), true);
+  // Without a published hash there is nothing to check it against (models from a pasted link, stored before).
+  assert.equal(storedChecked({ parts: [{}] }, [{ file: 'x.gguf' }]), true);
 });
