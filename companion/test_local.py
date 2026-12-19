@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import tempfile
 import threading
 import unittest
@@ -12,6 +13,9 @@ from http.server import ThreadingHTTPServer
 spec = importlib.util.spec_from_file_location('local', Path(__file__).with_name('local.py'))
 local = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(local)
+
+# The real home folder of the account running the tests, quoted for the shell.
+HOME = shlex.quote(str(Path.home()))
 
 
 class LocalTests(unittest.TestCase):
@@ -56,7 +60,8 @@ class LocalTests(unittest.TestCase):
             outside.unlink()
 
     def test_isolation(self):
-        result = self.c.operation('exec', {'command': 'printf "ok" > made.txt; test ! -e /etc/passwd && test ! -e /home/anthony && python3 -c "import socket; s=socket.socket(); s.settimeout(1); s.connect((chr(49)+chr(46)+chr(49)+chr(46)+chr(49)+chr(46)+chr(49),443))"'})
+        # The home folder of whoever runs the tests must not be visible inside the sandbox.
+        result = self.c.operation('exec', {'command': f'printf "ok" > made.txt; test ! -e /etc/passwd && test ! -e {HOME} && python3 -c "import socket; s=socket.socket(); s.settimeout(1); s.connect((chr(49)+chr(46)+chr(49)+chr(46)+chr(49)+chr(46)+chr(49),443))"'})
         self.assertNotEqual(result['code'], 0)
         self.assertIn('Network is unreachable', result['stderr'])
         self.assertEqual((self.root / 'made.txt').read_text(), 'ok')
@@ -227,7 +232,7 @@ class ProjectTests(unittest.TestCase):
 
     def test_commands_are_sandboxed_streamed_and_approved_once_an_hour(self):
         code, out = self.run_to_end('cat README.md; echo home=$HOME; touch .git/planted 2>&1 | grep -o "Read-only file system"; '
-                                    'test -e /home/anthony || echo no-home; python3 -c "import socket; socket.create_connection((\'1.1.1.1\', 443), 1)" 2>&1 | tail -1; exit 3')
+                                    f'test -e {HOME} || echo no-home; python3 -c "import socket; socket.create_connection((\'1.1.1.1\', 443), 1)" 2>&1 | tail -1; exit 3')
         self.assertEqual(code, 3)
         self.assertIn('hello', out); self.assertIn('home=/home/agent', out); self.assertIn('Read-only file system', out)
         self.assertIn('no-home', out); self.assertIn('Network is unreachable', out)
