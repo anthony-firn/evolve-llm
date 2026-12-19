@@ -120,6 +120,10 @@ engine reaches sites through Tor. A phone can use a computer's GPU, paired compu
 one model, and visitors can opt in to sharing model pieces. See
 [docs/workbench.md](docs/workbench.md) and [docs/browser.md](docs/browser.md).
 
+The Tor route is experimental: it reads the relay list without checking the directory
+authorities' signatures, and the engine names itself to every site, so it is not Tor Browser and
+not for anyone who needs anonymity.
+
 If you give it a GitHub token, use a fine-grained token for a single repository: the hosted page
 shares its browser storage, where the token is kept, with the other apps on www.evolvetech.dev.
 

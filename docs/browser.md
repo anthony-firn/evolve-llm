@@ -86,7 +86,9 @@ Limits of the Tor route: it is slower than a direct connection (each circuit has
 sites challenge or block Tor exits (Cloudflare checks, Google, Reddit, some logins), and a site may
 ask you to sign in again when a circuit changes. The consensus is read without checking the
 directory authorities' signatures (webtor does not implement that yet); a forged list could only
-choose which relays carry your already-encrypted traffic.
+choose which relays carry your already-encrypted traffic. The route is experimental and is not Tor
+Browser: the engine names itself to every site ([below](#how-the-engine-identifies-itself)), so
+do not rely on it for anonymity.
 
 ### Run your own relay
 
