@@ -33,3 +33,47 @@ web/vendor/ghostty-web/ is ghostty-web 0.4.0 (https://github.com/coder/ghostty-w
 Copyright (c) 2025 Coder, MIT License (web/vendor/ghostty-web/LICENSE). Its terminal core,
 ghostty-vt.wasm, is built from Ghostty (https://github.com/ghostty-org/ghostty),
 Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors, MIT License.
+
+--------------------------------------------------------------------------------
+
+browser/vendor/webtor/ and browser/vendor/subtle-tls/ come from webtor-rs
+(https://github.com/ethereum/webtor-rs) at commit a2432984ee657fec6905269cdfeb013254ef2c26
+(webtor 0.5.7), by the Webtor Contributors, MIT License (browser/vendor/LICENSE-webtor). webtor-rs
+states its licence in its Cargo.toml and README and has no licence file of its own. The changes
+made here are listed in browser/vendor/README.md.
+
+--------------------------------------------------------------------------------
+
+The workbench's Pi bundle (web/pi-agent.bundle.mjs, built by tools/build_workbench.mjs) contains
+Pi 1.5.1 (@earendil-works/pi-agent-core, pi-ai and pi-schema; https://github.com/earendil-works/pi),
+Copyright (c) 2025 Mario Zechner, MIT License (vendor/PI-LICENSE.txt, which is shipped beside the
+bundle). pi-schema includes code from TypeBox (https://github.com/sinclairzx81/typebox),
+Copyright (c) 2017-2026 Haydn Paterson, MIT License. The npm packages Pi depends on keep their
+own licences (see package-lock.json).
+
+--------------------------------------------------------------------------------
+
+web/vendor/noble-secp256k1.mjs is @noble/secp256k1 3.2.0
+(https://github.com/paulmillr/noble-secp256k1), unmodified apart from a header comment,
+Copyright (c) 2019 Paul Miller (https://paulmillr.com), MIT License (reproduced in that header).
+
+--------------------------------------------------------------------------------
+
+browser/fonts/ holds the fonts the browser engine loads, each with its licence:
+
+- Liberation Sans, Serif and Mono 2.1.5 (https://github.com/liberationfonts/liberation-fonts):
+  Digitized data copyright (c) 2010 Google Corporation, with Reserved Font Arimo, Tinos and
+  Cousine; Copyright (c) 2012 Red Hat, Inc., with Reserved Font Name Liberation. SIL Open Font
+  License 1.1 (browser/fonts/LIBERATION-OFL.txt).
+- DejaVu Sans 2.37 (https://dejavu-fonts.github.io/): Copyright (c) 2003 by Bitstream, Inc.
+  (Bitstream Vera licence); glyphs imported from Arev fonts Copyright (c) 2006 by Tavmjong Bah
+  (Arev licence); DejaVu changes are in the public domain (browser/fonts/DEJAVU-LICENSE.txt).
+- Droid Sans Fallback (https://android.googlesource.com/platform/frameworks/base/):
+  Copyright (c) 2006-2010 Google Corp., Apache License 2.0 (browser/fonts/DROID-LICENSE.txt).
+
+--------------------------------------------------------------------------------
+
+browser/data/public_suffix_list.dat is the Public Suffix List (https://publicsuffix.org/),
+version 2026-11-13_14-44-35_UTC (commit 71c235dd3f888dd4ecd066817050a7482da710e5), unmodified.
+It is subject to the Mozilla Public License, v. 2.0 (https://mozilla.org/MPL/2.0/). The browser
+engine compiles it in (browser/src/net/policy.rs); that file is its source form.
