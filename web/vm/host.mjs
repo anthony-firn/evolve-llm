@@ -54,7 +54,13 @@ export function githubWrite(method, url, body = '') {
   if (odd(u.pathname.slice(1))) return { repo, kind: 'other', what: `send ${m} ${u.pathname}${u.search}` };
   let b;
   if (repo && m === 'POST' && /^\/git\/(blobs|trees|commits)$/.test(rest)) return { repo, kind: 'objects', what: `upload files and commits to ${repo}` };
-  if (repo && m === 'PATCH' && (b = /^\/git\/refs\/heads\/(.+)$/.exec(rest))) return { repo, kind: 'branch', branch: b[1], what: `move branch ${b[1]} of ${repo}` };
+  if (repo && m === 'PATCH' && (b = /^\/git\/refs\/heads\/(.+)$/.exec(rest))) {
+    // A forced move can drop commits; gh never forces, so no yes to a push covers one.
+    let force = true;
+    try { force = ![undefined, false].includes(JSON.parse(body || '{}').force); } catch { /* unreadable: assume forced */ }
+    if (force) return { repo, kind: 'other', what: `force-move branch ${b[1]} of ${repo} (commits only on it may be lost)` };
+    return { repo, kind: 'branch', branch: b[1], what: `move branch ${b[1]} of ${repo}` };
+  }
   if (repo && m === 'POST' && rest === '/git/refs') {
     let ref = '';
     try { ref = JSON.parse(body).ref; } catch { /* not a branch */ }
