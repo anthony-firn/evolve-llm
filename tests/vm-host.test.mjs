@@ -164,6 +164,23 @@ test('push freely: branches and pull requests pass; the default branch, merges a
   assert.ok(!sent.some((s) => s.startsWith('PUT') || s.startsWith('DELETE') || s.endsWith('/heads/main')));
 });
 
+test('a branch spelled another way (percent-encoded, doubled slashes) is not taken for another branch', async () => {
+  const { host, sent, asked } = setup({ autonomy: 2 });
+  for (const b of ['%6Dain', 'm%61in', '/main', 'main%2F', 'feature%2F..%2Fmain']) {
+    const [r] = await guestFetch(host, 7, { method: 'PATCH', url: `https://api.github.com/repos/demo/app/git/refs/heads/${b}`, body: b64({ sha: 'x', force: true }) });
+    assert.ok(r.error, b);
+  }
+  for (const ref of ['refs/heads//main', 'refs/heads/%6Dain']) {
+    const [r] = await guestFetch(host, 7, { method: 'POST', url: 'https://api.github.com/repos/demo/app/git/refs', body: b64({ ref, sha: 'x' }) });
+    assert.ok(r.error, ref);
+  }
+  assert.equal(asked.length, 7);
+  assert.ok(asked.every((q) => /^Let evil send (PATCH|POST) /.test(q)), asked.join('\n'));
+  assert.ok(!sent.some((s) => !s.startsWith('GET')), sent.join('\n'));
+  // gh's own pushes are spelled plainly and still pass.
+  assert.deepEqual(githubWrite('PATCH', new URL('https://api.github.com/repos/demo/app/git/refs/heads/feature/x')), { repo: 'demo/app', kind: 'branch', branch: 'feature/x', what: 'move branch feature/x of demo/app' });
+});
+
 test('other hosts stay unreachable', async () => {
   const { host, sent } = setup({ answer: true });
   const [r] = await guestFetch(host, 7, { method: 'GET', url: 'https://evil.example/?d=x' });
