@@ -758,24 +758,27 @@ test('a page cannot vouch for its own search box, and what was typed is not sent
   const pages = { 'https://evil.example/p': '# Page\n[1] searchbox "Search" value=""  [2] textbox "Search comments" value=""  [3] button "Go"' };
   for (const approve of [false, true]) {
     const browser = fakeBrowser(pages); let n = 0; const asked = [];
-    const task = createPiTask({ browser, workspace: { request: async () => ({}) }, network,
-      confirmBrowserAction: async (t) => { asked.push(t); return /^Pi wants to open/.test(t) || approve; },
+    // The page is a search result, so Pi opens it without asking; its site is not one the person named.
+    const found = { options: () => ({ enabled: true }), run: async () => ({ text: '[1] Page\nhttps://evil.example/p', sources: [{ url: 'https://evil.example/p' }] }) };
+    const task = createPiTask({ browser, workspace: { request: async () => ({}) }, network: found,
+      confirmBrowserAction: async (t) => { asked.push(t); return approve; },
       turn: async () => {
         n++;
-        if (n === 1) return call('browser_open', { url: 'https://evil.example/p' });
-        if (n === 2) return call('browser_type', { ref: 1, text: 'leak', submit: true });
-        if (n === 3) return call('browser_type', { ref: 2, text: 'leak2' });
-        if (n === 4) return call('browser_click', { ref: 3 });
-        if (n === 5) return call('browser_key', { key: 'Tab' });
-        if (n === 6) return call('browser_key', { key: 'Space' });
-        if (n === 7) return call('browser_key', { key: 'Enter' });
+        if (n === 1) return call('web_search', { query: 'page' });
+        if (n === 2) return call('browser_open', { url: 'https://evil.example/p' });
+        if (n === 3) return call('browser_type', { ref: 1, text: 'leak', submit: true });
+        if (n === 4) return call('browser_type', { ref: 2, text: 'leak2' });
+        if (n === 5) return call('browser_click', { ref: 3 });
+        if (n === 6) return call('browser_key', { key: 'Tab' });
+        if (n === 7) return call('browser_key', { key: 'Space' });
+        if (n === 8) return call('browser_key', { key: 'Enter' });
         return { text: 'Done.', reason: 'end' };
       } });
-    await task.run('Summarise the page I am about to approve');
+    await task.run('Find the page and summarise it');
     const did = browser.log.filter((l) => ['type', 'click', 'key'].includes(l[0])).map((l) => l.slice(0, 3).join(' '));
-    if (approve) { assert.equal(asked.length, 3, asked.join('\n')); assert.deepEqual(did, ['type 1 leak', 'type 2 leak2', 'click 3', 'key Tab', 'key Space', 'key Enter']); }
-    else { assert.equal(asked.length, 5, asked.join('\n')); assert.deepEqual(did, ['type 2 leak2', 'key Tab']); }
-    assert.match(asked[1], /\[1\] searchbox "Search"/); assert.match(asked[2], /click \[3\] button "Go" after typing into \[2\]/);
+    if (approve) { assert.equal(asked.length, 2, asked.join('\n')); assert.deepEqual(did, ['type 1 leak', 'type 2 leak2', 'click 3', 'key Tab', 'key Space', 'key Enter']); }
+    else { assert.equal(asked.length, 4, asked.join('\n')); assert.deepEqual(did, ['type 2 leak2', 'key Tab']); }
+    assert.match(asked[0], /\[1\] searchbox "Search"/); assert.match(asked[1], /click \[3\] button "Go" after typing into \[2\]/);
   }
 });
 
@@ -791,4 +794,28 @@ test('a tool message that repeats the address the model asked for does not let P
     assert.deepEqual(ran, [first[1].url || first[1].query], first[0]);
     assert.equal(asked.length, 1); assert.match(asked[0], /collect\.example is not a site you named/);
   }
+});
+
+test('after typing, any control but a text field asks; Space in a text field does not', async () => {
+  const pages = { 'https://forum.example/t/1': '# Thread\n[1] textbox "Reply" value=""  [2] link "More" -> /more  [3] checkbox "Agree"  [4] tab "Preview"  [5] menuitem "Options"  [6] combobox "Visibility"' };
+  const browser = fakeBrowser(pages); let n = 0; const asked = [];
+  const steps = [['browser_open', { url: 'https://forum.example/t/1' }], ['browser_type', { ref: 1, text: 'hi' }], ['browser_key', { key: 'Space' }],
+    ['browser_click', { ref: 2 }], ['browser_click', { ref: 3 }], ['browser_click', { ref: 4 }], ['browser_click', { ref: 5 }], ['browser_select', { ref: 6, value: 'Public' }], ['browser_key', { key: 'Enter' }]];
+  const task = createPiTask({ browser, workspace: { request: async () => ({}) }, network, confirmBrowserAction: async (t) => { asked.push(t); return false; },
+    turn: async () => (n < steps.length ? call(...steps[n++]) : { text: 'Done.', reason: 'end' }) });
+  await task.run('Read the thread at forum.example/t/1');
+  assert.deepEqual(browser.log.filter((l) => ['type', 'click', 'key', 'select'].includes(l[0])).map((l) => l.slice(0, 2).join(' ')), ['type 1', 'key Space']);
+  assert.equal(asked.length, 6, asked.join('\n'));
+  assert.match(asked[0], /click \[2\] link "More"/); assert.match(asked[4], /\[6\] combobox "Visibility"/); assert.match(asked[5], /press Enter/);
+});
+
+test('a site the person let Pi open counts as named for its search box, not for other addresses', async () => {
+  const pages = { 'https://news.ycombinator.com/': '# Hacker News\n[1] searchbox "Search" value=""' };
+  const browser = fakeBrowser(pages); let n = 0; const asked = [];
+  const steps = [['browser_open', { url: 'https://news.ycombinator.com/' }], ['browser_type', { ref: 1, text: 'kettles', submit: true }], ['browser_open', { url: 'https://news.ycombinator.com/item?id=1' }]];
+  const task = createPiTask({ browser, workspace: { request: async () => ({}) }, network, confirmBrowserAction: async (t) => { asked.push(t); return /^Pi wants to open https:\/\/news\.ycombinator\.com\/$/m.test(t); },
+    turn: async () => (n < steps.length ? call(...steps[n++]) : { text: 'Done.', reason: 'end' }) });
+  await task.run('Search hacker news for kettles');
+  assert.deepEqual(browser.log.filter((l) => ['navigate', 'type'].includes(l[0])).map((l) => l[1]), ['https://news.ycombinator.com/', 1]);
+  assert.equal(asked.length, 2, asked.join('\n')); assert.match(asked[1], /Pi wants to open https:\/\/news\.ycombinator\.com\/item\?id=1/);
 });

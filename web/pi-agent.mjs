@@ -354,7 +354,7 @@ function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, c
         const ok=typeof confirmBrowserAction==='function'?await confirmBrowserAction(`Pi wants to click [${ref}] ${line}`):false;
         if(!ok)return {ok:false,text:`Click [${ref}] was not done: ${line} may buy, send, post, delete or change an account, so it needs the person's approval. Tell the person what this would do and ask them to click it in the browser themselves (or to approve it).`};
         typed='';
-      }else if(typed&&/^(button|clickable)\b/.test(line)){
+      }else if(typed&&!text(line)){
         if(!await confirmSubmit(`click [${ref}] ${line} after typing into ${typed}`,'that field'))return {ok:false,text:unsent(`Click [${ref}]`,typed),snap:last};
         typed='';
       }
@@ -380,14 +380,20 @@ function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, c
       action=await b.type(ref,String(args.text??''),{submit:Boolean(args.submit)});focus=line;
       if(submits(line))typed=args.submit?'':`[${ref}] ${line}`;
     }else if(name==='browser_select'){
-      label=`Select in [${ref}]`;action=await b.select(ref,String(args.value??''));
+      label=`Select in [${ref}]`;
+      if(typed){
+        if(!await confirmSubmit(`choose "${String(args.value??'').slice(0,80)}" in [${ref}] ${line} after typing into ${typed}`,'that field'))return {ok:false,text:unsent(`Choosing in [${ref}]`,typed),snap:last};
+        typed='';
+      }
+      action=await b.select(ref,String(args.value??''));
     }else if(name==='browser_scroll'){
       const screen=Number(last?.viewportHeight)||700;label=`Scroll ${args.direction==='up'?'up':'down'}`;
       action=await b.scroll(Math.round((args.direction==='up'?-1:1)*screen*0.85));
     }else if(name==='browser_key'){
       label=`Press ${args.key}`;
-      // Enter or Space on a button (or wherever Tab moved to) can send what was typed.
-      const field=submits(focus)?focus:typed&&!text(focus)?typed:'';
+      // Enter in a text field, or Enter or Space on a button (or wherever Tab moved to), can send
+      // what was typed; Space in a text field only types a space.
+      const field=args.key==='Enter'&&submits(focus)?focus:typed&&!text(focus)?typed:'';
       if(['Enter','Space'].includes(args.key)&&field){
         if(!await confirmSubmit(`press ${args.key}`,field===focus?field:`the page after typing into ${field}`))return {ok:false,text:unsent(`Pressing ${args.key}`,field),snap:last};
         typed='';
@@ -445,7 +451,8 @@ export function createPiTask({ turn, workspace, network, onEvent = () => {}, mod
   // Addresses Pi opens (open_url, browser_open, curl): one it wrote itself could carry data out,
   // so it needs the person's yes (network.js needsConsent).
   const approved=[], seenText=[];
-  // An address the person let Pi open counts as found (that address only), not as a site they named.
+  // An address the person let Pi open counts as found (that address only), not as a site they named;
+  // its site's search box counts as named (createBrowserTools).
   const known=page=>({person:[...history.filter(m=>m.role==='user').map(m=>m.content),currentPrompt],found:[...found,...opened,...approved,...(page?.url?[page.url]:[])],seen:[...seenText,pageLinks(page)]});
   const checkUrl=async(url,page)=>{
     let why;try{why=needsConsent(url,known(page))}catch{return ''}
@@ -453,7 +460,7 @@ export function createPiTask({ turn, workspace, network, onEvent = () => {}, mod
     if(typeof confirmBrowserAction==='function'&&await confirmBrowserAction(`Pi wants to open ${url}\n\n${why}, so the address could carry data from this chat to that site.`)){approved.push(url);return '';}
     return `Not opened: ${why}. A site sees the address it is asked for, so an address that is not from the person's messages, the search results or the page shown needs the person's yes, and they said no or could not be asked. Ask the person to paste the address if they want it opened.`;
   };
-  const browserTools=browser?createBrowserTools(browser,{snapshotChars:browserSnapshotChars,confirmBrowserAction,vision,request:()=>currentPrompt,checkUrl,named:url=>namedSite(url,known().person)}):null;
+  const browserTools=browser?createBrowserTools(browser,{snapshotChars:browserSnapshotChars,confirmBrowserAction,vision,request:()=>currentPrompt,checkUrl,named:url=>namedSite(url,[...known().person,...approved])}):null;
   const limits=linux?LINUX_LIMITS:browserTools?BROWSER_LIMITS:LIMITS;
   const declarations=(linux?[
     ['bash','Run a shell command in the Linux VM (POSIX-style shell with pipes, &&, git and gh). Returns stdout, stderr and the exit code.',fields({command:string('Shell command')})],
