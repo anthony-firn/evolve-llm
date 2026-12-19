@@ -68,8 +68,9 @@ browser/fonts/ holds the fonts the browser engine loads, each with its licence:
 - DejaVu Sans 2.37 (https://dejavu-fonts.github.io/): Copyright (c) 2003 by Bitstream, Inc.
   (Bitstream Vera licence); glyphs imported from Arev fonts Copyright (c) 2006 by Tavmjong Bah
   (Arev licence); DejaVu changes are in the public domain (browser/fonts/DEJAVU-LICENSE.txt).
-- Droid Sans Fallback (https://android.googlesource.com/platform/frameworks/base/):
-  Copyright (c) 2006-2010 Google Corp., Apache License 2.0 (browser/fonts/DROID-LICENSE.txt).
+- Droid Sans Fallback 1.00c (https://android.googlesource.com/platform/frameworks/base/):
+  Digitized data copyright Google Corporation (c) 2006, Apache License 2.0
+  (browser/fonts/DROID-LICENSE.txt).
 
 --------------------------------------------------------------------------------
 
