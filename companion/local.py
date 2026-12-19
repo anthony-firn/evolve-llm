@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import subprocess
@@ -386,6 +387,8 @@ class Connector:
         self.process = p
         try:
             footer = '' if getattr(self, 'project', None) else '\n\nReview carefully: full-machine mode can access this computer. Root commands require administrator authentication.'
+            # Runs of blank lines, which could push the operation out of view, show as a count.
+            label = re.sub(r'\n(?:[ \t]*\n){3,}', lambda m: f"\n\n[{m.group(0).count(chr(10)) - 1} blank lines]\n\n", label)
             p.communicate((f'Project: {self.root}\n\n{label}{footer}\n').encode(), timeout=120)
             return p.returncode == 0 and not self.cancelled.is_set()
         except subprocess.TimeoutExpired:
