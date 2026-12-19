@@ -3,6 +3,7 @@ import { Agent } from '@earendil-works/pi-agent-core';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { attemptedToolCall, parseToolCalls, schemaTypes, stripToolCalls } from './tools.js';
 import { checkKind, pythonCheckCommand, syntaxNote } from './syntax-check.mjs';
+import { needsConsent } from './network.js';
 
 export const PI_VERSION = '1.5.1';
 const LIMITS = { turns: 10, repairs: 2, calls: 12, result: 6000 };
@@ -264,6 +265,14 @@ export function normalizeBrowserUrl(input) {
   return url.href;
 }
 
+/** The links of a page snapshot (`link "Text" -> /path`) as full addresses, one per line. */
+function pageLinks(page){
+  if(!page?.url)return '';
+  const out=[];
+  for(const m of String(page.text||'').matchAll(/ -> (\S+)/g)){try{out.push(new URL(/^(https?:|[/#?])/.test(m[1])?m[1]:`https://${m[1]}`,page.url).href)}catch{/* not an address */}}
+  return out.join('\n');
+}
+
 /** The snapshot line describing element [ref], if the latest snapshot has it. */
 function refLine(snapshotText, ref) {
   const m=new RegExp(`\\[${ref}\\] ([^\\[\\n]*)`).exec(snapshotText||'');
@@ -271,7 +280,7 @@ function refLine(snapshotText, ref) {
 }
 
 /** Browser tools that act on the shared live page through a BrowserClient (browser/API.md §4). */
-function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, confirmBrowserAction, vision = null, request = () => '' } = {}) {
+function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, confirmBrowserAction, vision = null, request = () => '', checkUrl } = {}) {
   let client=null, last=null;
   // Buttons already clicked, by page and label, with what the page said after: a second click
   // (small models go back and click "Add to cart" again and again) is held once and explained.
@@ -326,6 +335,7 @@ function createBrowserTools(browser, { snapshotChars = BROWSER_SNAPSHOT_CHARS, c
     let action, label;
     if(name==='browser_open'){
       const url=normalizeBrowserUrl(args.url);label=`Opening ${url}`;
+      const no=await checkUrl(url,last);if(no)return {ok:false,text:no,snap:last};
       await b.navigate(url);await settle(b,20000);action={ok:true};
     }else if(name==='browser_snapshot'){
       label='Snapshot';action=null;
@@ -409,7 +419,17 @@ export function createPiTask({ turn, workspace, network, onEvent = () => {}, mod
     if(asked.pr&&pushed){const v=await workspace.request('exec',{command:'gh pr view'},{signal}).catch(()=>null);if(v&&v.code)return {why:'The pull request is not open yet.',cmd:'gh pr create --title "Title" --body "What and why"'};}
     return null;
   };let reviewed=false, ghRepo=null, stuck=null, asked=null, declined=false, nudges=0, pushed=false, webCalls=0, currentPrompt='', opened=[], found=[];
-  const browserTools=browser?createBrowserTools(browser,{snapshotChars:browserSnapshotChars,confirmBrowserAction,vision,request:()=>currentPrompt}):null;
+  // Addresses Pi opens (open_url, browser_open, curl): one it wrote itself could carry data out,
+  // so it needs the person's yes (network.js needsConsent).
+  const approved=[], seenText=[];
+  const known=page=>({person:[...history.filter(m=>m.role==='user').map(m=>m.content),currentPrompt,...approved],found:[...found,...opened,...(page?.url?[page.url]:[])],seen:[...seenText,pageLinks(page)]});
+  const checkUrl=async(url,page)=>{
+    let why;try{why=needsConsent(url,known(page))}catch{return ''}
+    if(!why)return '';
+    if(typeof confirmBrowserAction==='function'&&await confirmBrowserAction(`Pi wants to open ${url}\n\n${why}, so the address could carry data from this chat to that site.`)){approved.push(url);return '';}
+    return `Not opened: ${why}. A site sees the address it is asked for, so an address that is not from the person's messages, the search results or the page shown needs the person's yes, and they said no or could not be asked. Ask the person to paste the address if they want it opened.`;
+  };
+  const browserTools=browser?createBrowserTools(browser,{snapshotChars:browserSnapshotChars,confirmBrowserAction,vision,request:()=>currentPrompt,checkUrl}):null;
   const limits=linux?LINUX_LIMITS:browserTools?BROWSER_LIMITS:LIMITS;
   const declarations=(linux?[
     ['bash','Run a shell command in the Linux VM (POSIX-style shell with pipes, &&, git and gh). Returns stdout, stderr and the exit code.',fields({command:string('Shell command')})],
@@ -462,7 +482,7 @@ export function createPiTask({ turn, workspace, network, onEvent = () => {}, mod
       const readText=()=>where?workspace.request('read',{path:where},{signal}).then(r=>r?.text??null).catch(()=>null):null;
       const before=await readText();
       const [command,moved]=linux?await fromStart(String(args.command||''),workspace,linux.cwd,noted):[args.command,null];
-      result=await workspace.request('exec',{command:ghRepo?`export GH_REPO=${ghRepo}; ${command}`:command,...(native?{asRoot:args.asRoot===true}:{}),network:network.options()},{signal});
+      result=await workspace.request('exec',{command:ghRepo?`export GH_REPO=${ghRepo}; ${command}`:command,...(native?{asRoot:args.asRoot===true}:{}),network:linux||native?network.options():{...network.options(),known:known()}},{signal});
       if(linux&&result.code)try{result.notes=await shellNotes(String(args.command||''),result,workspace,failedCommands,signal)}catch(error){stuck=String(error.message||error);agent.abort();throw error}
       if(moved)result.notes=[moved,...(result.notes||[])];
       if(/declined by the person/.test(`${result.stdout||''}${result.stderr||''}`))declined=true;
@@ -510,7 +530,7 @@ export function createPiTask({ turn, workspace, network, onEvent = () => {}, mod
       }
     }
     else if(['preview','browser_test'].includes(name)){if(!preview)throw new Error('Preview is unavailable.');if(name==='preview'&&pendingChangeError)throw new Error('A file change failed. Read the file and correct the failed write or edit before final preview.');result=await preview(args.path,{signal,smoke:name==='browser_test'});if(name==='preview'&&result.ok===true)completedPreview=true;}
-    else{result=await network.run(name,args,signal);webCalls++;for(const src of result.sources||[]){const list=name==='open_url'?opened:found;if(src.url&&!list.includes(src.url))list.push(src.url);}}
+    else{const no=name==='open_url'?await checkUrl(String(args.url||'')):'';if(no)result={text:no,sources:[]};else{result=await network.run(name,args,signal);webCalls++;seenText.push(String(result.text||''));for(const src of result.sources||[]){const list=name==='open_url'?opened:found;if(src.url&&!list.includes(src.url))list.push(src.url);}}}
     const {now,check,...rest}=result||{};
     const changed=name==='edit'&&now?`${JSON.stringify(rest)}\nThose lines now read:\n${now}${unreachable(now)?`\nNote: ${unreachable(now)}`:''}`:JSON.stringify(rest);
     const full=name==='read'?`File: ${args.path}\n${result.text}`:name==='bash'&&linux?shellText(result):['write','edit'].includes(name)?changed+(check?`\n${check}`:''):JSON.stringify(result);
@@ -609,5 +629,5 @@ export function createPiTask({ turn, workspace, network, onEvent = () => {}, mod
     if(event.type==='tool_execution_end'){lastToolFailed=Boolean(event.isError);if(lastToolFailed)errors++;if(['write','edit'].includes(event.toolName))pendingChangeError=lastToolFailed;onEvent({type:'tool-result',name:event.toolName,result:event.result,isError:event.isError});}
     if(event.type==='message_end'&&event.message.role==='assistant')onEvent({type:'answer',text:text(event.message.content),stopReason:event.message.stopReason,error:event.message.errorMessage});
   });
-  return {async run(prompt){asked=askedSteps(prompt);declined=false;nudges=0;cutoffs=0;reviewed=false;pushed=false;webCalls=0;opened=[];found=[];currentPrompt=String(prompt);const pre=linux?await preamble(prompt,workspace,linux.cwd,linux.building?.()||null):null;ghRepo=pre?.repo||null;await agent.prompt(pre?`${pre.text}\n\n${prompt}`:prompt);if(stuck)throw new Error(stuck);const last=agent.state.messages.at(-1);if(last?.role==='assistant'&&['error','aborted'].includes(last.stopReason))throw new Error(last.errorMessage||'Pi task stopped.');return {turns,calls,repairs,changes,errors,lastToolFailed,previewPath,messages:agent.state.messages}},abort:()=>agent.abort()};
+  return {async run(prompt){asked=askedSteps(prompt);declined=false;nudges=0;cutoffs=0;reviewed=false;pushed=false;webCalls=0;opened=[];found=[];seenText.length=0;currentPrompt=String(prompt);const pre=linux?await preamble(prompt,workspace,linux.cwd,linux.building?.()||null):null;ghRepo=pre?.repo||null;await agent.prompt(pre?`${pre.text}\n\n${prompt}`:prompt);if(stuck)throw new Error(stuck);const last=agent.state.messages.at(-1);if(last?.role==='assistant'&&['error','aborted'].includes(last.stopReason))throw new Error(last.errorMessage||'Pi task stopped.');return {turns,calls,repairs,changes,errors,lastToolFailed,previewPath,messages:agent.state.messages}},abort:()=>agent.abort()};
 }

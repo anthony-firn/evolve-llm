@@ -322,6 +322,14 @@ new reads, even cache hits; changing the setting cancels current work. Successfu
 memory for 60 seconds (32 entries). Pages and search results are untrusted input, not instructions.
 Never put passwords or private tokens in a query or public URL.
 
+A site sees the address it is asked for, so an address the model wrote could carry what it read
+(a private file, the chat) to whoever runs the site. `open_url`, `browser_open` and `curl` open
+without asking only an address from your messages, a search result, a page already read or a
+link on the page shown, or a short address (query and fragment up to 64 characters, path up to
+120) on a site you named, a result came from, or Wikipedia. Anything else asks first ("Pi wants to
+open ..."); where nobody can be asked (the sandbox's `curl`, models without Pi), it is refused and
+the model is told to ask you for the address (`web/network.js`, `needsConsent`).
+
 The SDK also supports explicit `internet: { enabled: true }` in `generate()`; the default is off.
 To self-host the complete app, unzip browser runtime 0.4.0 and serve its directory over localhost
 or HTTPS, then open its root. No server-side execution is required.

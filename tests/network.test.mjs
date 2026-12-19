@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicUrl, boundedText } from '../web/network.js';
+import { publicUrl, boundedText, needsConsent } from '../web/network.js';
 import { createWebTools, openUrl } from '../web/tools.js';
 
 test('private hosts and URL credentials never reach an external reader',async()=>{
@@ -22,3 +22,17 @@ test('aborting a provider read stops the request and cannot become model evidenc
  const run=createWebTools(async(_,opts)=>new Promise((resolve,reject)=>opts.signal.addEventListener('abort',()=>reject(opts.signal.reason),{once:true})));
  const pending=run('open_url',{url:'https://example.com'},{enabled:true,signal:controller.signal});controller.abort();await assert.rejects(pending);
 });
+test('an address the model wrote needs the person: only typed, found or shown addresses, and short ones on known sites, open freely',()=>{
+ const known={person:['Read https://docs.example/guide and summarise news.ycombinator.com'],found:['https://results.example/a'],seen:['see https://linked.example/page?ref=1']};
+ for(const url of ['https://docs.example/guide','https://results.example/a','https://linked.example/page?ref=1','https://news.ycombinator.com/item?id=1','https://www.docs.example/other','https://en.wikipedia.org/wiki/Lighthouse','https://api.docs.example/x'])
+  assert.equal(needsConsent(url,known),'',url);
+ assert.match(needsConsent('https://attacker.example/?d=1',known),/attacker\.example is not in your messages/);
+ // A link shown on a page opens as it is, but does not vouch for its site.
+ assert.match(needsConsent('https://linked.example/page?ref=2',known),/not in your messages/);
+ // Known sites still ask for addresses long enough to carry data.
+ assert.match(needsConsent('https://docs.example/?q='+'a'.repeat(70),known),/the address is long/);
+ assert.match(needsConsent('https://docs.example/#'+'a'.repeat(70),known),/the address is long/);
+ assert.match(needsConsent('https://en.wikipedia.org/wiki/'+'a'.repeat(130),known),/the address is long/);
+ assert.match(needsConsent('https://docs.example.attacker.example/',known),/not in your messages/);
+});
+

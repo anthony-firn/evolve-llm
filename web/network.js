@@ -12,6 +12,39 @@ export function publicUrl(value) {
   }
   u.hash = ''; return u.href;
 }
+const LINK = /https?:\/\/[^\s"'<>`)\]}]+/g;
+const DOMAIN = /\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi;
+const site = (host) => host.toLowerCase().replace(/^www\./, '');
+/**
+ * Why opening `url` needs the person's yes, or '' when it does not. A site learns the address it
+ * is asked for, so an address the model wrote can carry data out (a private file, the chat).
+ * Without asking: an address from the person's messages (`person`), a search result or page
+ * opened (`found`), or a link in a page shown (`seen`); and a short address (query and fragment
+ * up to 64 characters, path up to 120) on a site the person named or a result came from, or on
+ * Wikipedia, whose request logs no one else can read.
+ */
+export function needsConsent(url, { person = [], found = [], seen = [] } = {}) {
+  const u = new URL(url);
+  const exact = new Set(), sites = new Set();
+  const add = (href, ofSite) => {
+    try {
+      const k = new URL(String(href).replace(/[.,;:!?]+$/, ''));
+      exact.add(k.href);
+      if (ofSite) sites.add(site(k.hostname));
+    } catch { /* not an address */ }
+  };
+  for (const t of person) {
+    for (const m of String(t).matchAll(LINK)) add(m[0], true);
+    for (const m of String(t).matchAll(DOMAIN)) sites.add(site(m[0]));
+  }
+  for (const f of found) add(f, true);
+  for (const t of seen) for (const m of String(t).matchAll(LINK)) add(m[0], false);
+  if (exact.has(u.href)) return '';
+  const host = site(u.hostname);
+  if (!host.split('.').some((_, i, parts) => sites.has(parts.slice(i).join('.')) || parts.slice(i).join('.') === 'wikipedia.org')) return `${u.hostname} is not in your messages or the search results`;
+  if (u.search.length + u.hash.length > 64 || u.pathname.length > 120) return 'the address is long, and the assistant wrote part of it';
+  return '';
+}
 export function requestOptions(opts = {}) {
   const timeout = AbortSignal.timeout(Math.min(30000, Math.max(1, opts.timeoutMs || 15000)));
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;

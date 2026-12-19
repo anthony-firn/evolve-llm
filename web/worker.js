@@ -5,6 +5,7 @@ import { assistantWithCalls, nativeToolFormat, toolResult, toolTransport } from 
 import { openModelReaders, storageError } from './model-readers.mjs';
 import { RangeCache, RemoteModel } from './remote-reader.mjs';
 import { CHUNK as SWARM_CHUNK, MANIFESTS, Manifests } from './swarm-protocol.mjs';
+import { needsConsent } from './network.js';
 import { PIECE, fetchPieces, packPieces, sourcesFor, unpackPieces } from './mirrors.mjs';
 
 const manifests = new Manifests(MANIFESTS);
@@ -688,6 +689,8 @@ async function generate({ messages, options, sampler, maxTokens, internet }) {
   let ms = 0;
   let reason = 'end';
   const done = new Set();
+  // What open_url may read without the person (network.js needsConsent); nobody can be asked here.
+  const known = { person: messages.filter((m) => m.role === 'user').map((m) => String(m.content)), found: [], seen: [] };
   // DeepSeek's template wants each call's arguments as JSON text.
   const shaped = (m) => (argsAsString ? toolTransport(m, [], true, { argsAsString }).messages : m);
   for (let round = 0; ; round++) {
@@ -705,7 +708,11 @@ async function generate({ messages, options, sampler, maxTokens, internet }) {
       for (const [i, c] of fresh.entries()) {
         done.add(JSON.stringify(c));
         post('tool', c);
-        const res = await runTool(c, tools);
+        let why = '';
+        if (c.name === 'open_url') try { why = needsConsent(String(c.args.url || ''), known); } catch { /* openUrl says why */ }
+        const res = why ? { text: `Not opened: ${why}. A site sees the address it is asked for, so only addresses from the person's messages or the search results are read. Ask the person to paste the address if they want it read.`, sources: [] } : await runTool(c, tools);
+        known.found.push(...res.sources.map((s) => s.url));
+        known.seen.push(res.text);
         post('tool-result', { ...c, sources: res.sources });
         msgs.push(toolResult(ids[i], c.name, res.text));
       }

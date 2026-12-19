@@ -1,5 +1,6 @@
 import init, { Shell } from './shell-pkg/shell.js';
 import { createWebTools } from './tools.js';
+import { needsConsent } from './network.js';
 const web = createWebTools();
 let shell, running = false, controller = null;
 const ready = init().then(() => shell = new Shell());
@@ -17,6 +18,10 @@ async function execute(command, network, signal) {
       let result;
       if (['curl', 'search'].includes(cmd.args[0])) {
         if (cmd.args.length !== 2) throw new Error('Use curl URL or search "query". Flags are unsupported.');
+        // Commands the model runs carry what it may open without asking (network.js needsConsent).
+        let why = '';
+        if (cmd.args[0] === 'curl' && network.known) try { why = needsConsent(cmd.args[1], network.known); } catch { /* curl says why */ }
+        if (why) throw new Error(`curl: ${cmd.args[1].slice(0, 200)} was not opened: ${why}. Use open_url, which asks the person.`);
         const read = await web(cmd.args[0] === 'curl' ? 'open_url' : 'web_search', cmd.args[0] === 'curl' ? { url: cmd.args[1] } : { query: cmd.args[1] }, { ...network, signal });
         result = { stdout: read.text + '\n', stderr: '', code: read.sources.length ? 0 : 1 };
       } else result = json(shell.run(JSON.stringify(cmd.args), input));
