@@ -125,7 +125,7 @@ function fakeWorker() {
   };
 }
 
-test('pairing: devices with the code connect (never two helpers), and a pass goes through each helper in layer order', async () => {
+test('pairing: devices with the code connect (never two helpers), and a pass goes through each helper in layer order', async (t) => {
   const WS = fakeRelay();
   const RTC = fakeRTC();
   const code = newCode();
@@ -140,11 +140,14 @@ test('pairing: devices with the code connect (never two helpers), and a pass goe
   });
   const stranger = new Pairing({ code: newCode(), role: 'helper', RTC, iceServers: [], signal: signal(), onLink: () => assert.fail('a device with another code connected') });
   const pages = [main, mkHelper(workers[0], 'Laptop'), mkHelper(workers[1], 'Desktop'), stranger];
+  // Stopped even when an assertion fails: their announce timers would keep the test run open.
+  t.after(() => { for (const p of pages) p.stop(); });
   for (const p of pages) await p.start();
-  for (const p of pages) p.announce(true);
-  await settle(300);
-  for (const p of pages) p.announce(true);
-  await settle(300);
+  // Announce at least twice, and on a busy machine until both helpers are ready (at most 15 s).
+  for (let i = 0; i < 50 && (i < 2 || helpers.ready().length < 2); i++) {
+    for (const p of pages) p.announce(true);
+    await settle(300);
+  }
   assert.deepEqual(helpers.ready().map((h) => h.name).sort(), ['Desktop', 'Laptop']);
   assert.equal(pages[1].peers.size, 1, 'helpers connect only to the chat device');
 
@@ -155,7 +158,6 @@ test('pairing: devices with the code connect (never two helpers), and a pass goe
   assert.equal(workers[0].loads[0].source.stream, true, 'helpers read their layers from the network');
   const out = new Float32Array(await helpers.forward(new Float32Array([1, 2, 3]).buffer, 1, 0));
   assert.deepEqual([...out], [3, 4, 5]);
-  for (const p of pages) p.stop();
 });
 
 test('a phone drives the computer\'s worker: messages relay both ways, files and page services stay local', async () => {
