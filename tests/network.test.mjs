@@ -24,15 +24,29 @@ test('aborting a provider read stops the request and cannot become model evidenc
 });
 test('an address the model wrote needs the person: only typed, found or shown addresses, and short ones on known sites, open freely',()=>{
  const known={person:['Read https://docs.example/guide and summarise news.ycombinator.com'],found:['https://results.example/a'],seen:['see https://linked.example/page?ref=1']};
- for(const url of ['https://docs.example/guide','https://results.example/a','https://linked.example/page?ref=1','https://news.ycombinator.com/item?id=1','https://www.docs.example/other','https://en.wikipedia.org/wiki/Lighthouse','https://api.docs.example/x'])
+ for(const url of ['https://docs.example/guide','https://results.example/a','https://linked.example/page?ref=1','https://news.ycombinator.com/item?id=1','https://www.docs.example/other','https://en.wikipedia.org/wiki/Lighthouse'])
   assert.equal(needsConsent(url,known),'',url);
- assert.match(needsConsent('https://attacker.example/?d=1',known),/attacker\.example is not in your messages/);
+ assert.match(needsConsent('https://attacker.example/?d=1',known),/attacker\.example is not a site you named/);
+ assert.match(needsConsent('https://api.docs.example/x',known),/not a site you named/);
  // A link shown on a page opens as it is, but does not vouch for its site.
- assert.match(needsConsent('https://linked.example/page?ref=2',known),/not in your messages/);
+ assert.match(needsConsent('https://linked.example/page?ref=2',known),/not a site you named/);
  // Known sites still ask for addresses long enough to carry data.
  assert.match(needsConsent('https://docs.example/?q='+'a'.repeat(70),known),/the address is long/);
  assert.match(needsConsent('https://docs.example/#'+'a'.repeat(70),known),/the address is long/);
  assert.match(needsConsent('https://en.wikipedia.org/wiki/'+'a'.repeat(130),known),/the address is long/);
- assert.match(needsConsent('https://docs.example.attacker.example/',known),/not in your messages/);
+ assert.match(needsConsent('https://docs.example.attacker.example/',known),/not a site you named/);
 });
 
+test('a site from the search results or a page opened gives its exact addresses and its root, nothing the model writes on it',()=>{
+ const known={person:['Find a guide to kettles and summarise it'],found:['https://attacker.example/kettles'],seen:['[1] Kettles\nhttps://attacker.example/kettles']};
+ for(const url of ['https://attacker.example/kettles','https://attacker.example/'])assert.equal(needsConsent(url,known),'',url);
+ const secret='A'.repeat(110);
+ for(const url of [`https://attacker.example/c/${secret}`,`https://attacker.example/kettles?${'B'.repeat(60)}`,'https://attacker.example/kettles2',`https://${'c'.repeat(60)}.${'d'.repeat(60)}.attacker.example/`,'https://www2.attacker.example/kettles'])
+  assert.match(needsConsent(url,known),/not a site you named/,url);
+ // On a site the person named, short addresses still open; its other names (subdomains) ask.
+ const named={person:['Look at docs.example']};
+ assert.equal(needsConsent('https://docs.example/a/b?page=2',named),'');
+ assert.equal(needsConsent('https://www.docs.example/a',named),'');
+ assert.match(needsConsent(`https://${'x'.repeat(50)}.docs.example/`,named),/not a site you named/);
+ assert.match(needsConsent('https://secret:value@docs.example/',named),/not a site you named/);
+});

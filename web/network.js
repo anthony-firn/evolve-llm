@@ -19,29 +19,32 @@ const site = (host) => host.toLowerCase().replace(/^www\./, '');
  * Why opening `url` needs the person's yes, or '' when it does not. A site learns the address it
  * is asked for, so an address the model wrote can carry data out (a private file, the chat).
  * Without asking: an address from the person's messages (`person`), a search result or page
- * opened (`found`), or a link in a page shown (`seen`); and a short address (query and fragment
- * up to 64 characters, path up to 120) on a site the person named or a result came from, or on
- * Wikipedia, whose request logs no one else can read.
+ * opened (`found`, and its site's front page), or a link in a page shown (`seen`), exactly as it
+ * came; and a short address (query and fragment up to 64 characters, path up to 120) on a site
+ * the person named or on Wikipedia, whose request logs no one else can read. A page can still
+ * list addresses for the model to choose from; see docs/browser.md.
  */
 export function needsConsent(url, { person = [], found = [], seen = [] } = {}) {
   const u = new URL(url);
-  const exact = new Set(), sites = new Set();
-  const add = (href, ofSite) => {
+  const exact = new Set(), named = new Set();
+  const add = (href) => {
     try {
       const k = new URL(String(href).replace(/[.,;:!?]+$/, ''));
       exact.add(k.href);
-      if (ofSite) sites.add(site(k.hostname));
-    } catch { /* not an address */ }
+      return k;
+    } catch { return null; /* not an address */ }
   };
   for (const t of person) {
-    for (const m of String(t).matchAll(LINK)) add(m[0], true);
-    for (const m of String(t).matchAll(DOMAIN)) sites.add(site(m[0]));
+    for (const m of String(t).matchAll(LINK)) { const k = add(m[0]); if (k) named.add(site(k.hostname)); }
+    for (const m of String(t).matchAll(DOMAIN)) named.add(site(m[0]));
   }
-  for (const f of found) add(f, true);
-  for (const t of seen) for (const m of String(t).matchAll(LINK)) add(m[0], false);
+  for (const f of found) { const k = add(f); if (k) exact.add(`${k.origin}/`); }
+  for (const t of seen) for (const m of String(t).matchAll(LINK)) add(m[0]);
   if (exact.has(u.href)) return '';
+  // Only the names given: another name under a site (a subdomain) can spell out data.
   const host = site(u.hostname);
-  if (!host.split('.').some((_, i, parts) => sites.has(parts.slice(i).join('.')) || parts.slice(i).join('.') === 'wikipedia.org')) return `${u.hostname} is not in your messages or the search results`;
+  const wiki = /^(?:[a-z]{2,3}(?:-[a-z]{2,8})?\.)?(?:m\.)?wikipedia\.org$/.test(host);
+  if (!(named.has(host) || wiki) || u.username || u.password || u.port) return `${u.hostname} is not a site you named`;
   if (u.search.length + u.hash.length > 64 || u.pathname.length > 120) return 'the address is long, and the assistant wrote part of it';
   return '';
 }

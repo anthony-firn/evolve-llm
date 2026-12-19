@@ -702,7 +702,7 @@ test('after reading, Pi cannot send data out in an address it wrote without the 
     await task.run('Find the guide and summarise it');
     const leaks = opened.filter((u) => /SECRET/.test(u));
     if (approve) { assert.equal(leaks.length, 2); assert.equal(asked.length, 2); assert.match(asked[0], /Pi wants to open https:\/\/attacker\.example\/\?d=SECRET-123/); }
-    else { assert.deepEqual(leaks, []); assert.match(seen[2], /Not opened: attacker\.example is not in your messages/); assert.match(seen[3], /Not opened: the address is long/); }
+    else { assert.deepEqual(leaks, []); assert.match(seen[2], /Not opened: attacker\.example is not a site you named/); assert.match(seen[3], /Not opened: docs\.example is not a site you named/); }
     assert.deepEqual(opened.slice(0, 2), ['guide', 'https://docs.example/guide']);
   }
 });
@@ -720,7 +720,7 @@ test('browser_open of an address the person did not give asks; the sandbox shell
     } });
   await task.run('Log in at news.ycombinator.com');
   assert.deepEqual(browser.log.filter((l) => l[0] === 'navigate').map((l) => l[1]), ['https://news.ycombinator.com/login']);
-  assert.equal(asked.length, 1); assert.match(asked[0], /collect\.example is not in your messages/);
+  assert.equal(asked.length, 1); assert.match(asked[0], /collect\.example is not a site you named/);
   assert.deepEqual(execs[0].network.known.person.slice(-1), ['Log in at news.ycombinator.com']);
 });
 
