@@ -85,10 +85,12 @@ volunteer proxies to people in censored countries, who depend on them.
 Limits of the Tor route: it is slower than a direct connection (each circuit has three hops), many
 sites challenge or block Tor exits (Cloudflare checks, Google, Reddit, some logins), and a site may
 ask you to sign in again when a circuit changes. The consensus is read without checking the
-directory authorities' signatures (webtor does not implement that yet); a forged list could only
-choose which relays carry your already-encrypted traffic. The route is experimental and is not Tor
-Browser: the engine names itself to every site ([below](#how-the-engine-identifies-itself)), so
-do not rely on it for anonymity.
+directory authorities' signatures (webtor does not implement that yet). Whoever forges it chooses
+the middle and exit relay of every circuit (the first hop is always the Snowflake bridge), so they
+see which sites you visit and can read and change plain `http://` pages; `https://` content stays
+protected by the engine's own TLS. The route is experimental and is not Tor Browser, so do not rely
+on it for anonymity: the relay list is unchecked, and the engine names itself to every site
+([below](#how-the-engine-identifies-itself)).
 
 ### Run your own relay
 
