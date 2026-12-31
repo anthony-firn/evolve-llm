@@ -735,9 +735,11 @@ impl Engine {
         self.dispatch_ui(ui, matches!(kind, "down" | "up"));
     }
 
+    /// `dx` and `dy` follow the DOM: positive `dy` scrolls down. Blitz takes the opposite sign.
     pub fn wheel(&mut self, x: f32, y: f32, dx: f64, dy: f64, mode: u32, mods: u32) {
         self.version += 1;
         let ev = self.pointer_event(x, y, 0, 0, mods);
+        let (dx, dy) = (-dx, -dy);
         let delta = if mode == 1 { BlitzWheelDelta::Lines(dx, dy) } else if mode == 2 { BlitzWheelDelta::Pixels(dx * self.css_width as f64, dy * self.css_height as f64) } else { BlitzWheelDelta::Pixels(dx, dy) };
         let wheel = BlitzWheelEvent { delta, coords: ev.coords, buttons: ev.buttons, mods: ev.mods, element: Default::default() };
         self.dispatch_ui(UiEvent::Wheel(wheel), false);
@@ -1462,8 +1464,8 @@ fn event_init(data: &DomEventData, doc: &BaseDocument, _target: NodeId) -> Strin
         }
         DomEventData::Wheel(w) => {
             let (dx, dy, mode) = match w.delta {
-                BlitzWheelDelta::Pixels(x, y) => (x, y, 0),
-                BlitzWheelDelta::Lines(x, y) => (x, y, 1),
+                BlitzWheelDelta::Pixels(x, y) => (-x, -y, 0),
+                BlitzWheelDelta::Lines(x, y) => (-x, -y, 1),
             };
             let mut o = mods_json(&w.mods);
             let m = o.as_object_mut().unwrap();

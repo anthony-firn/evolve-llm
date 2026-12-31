@@ -216,6 +216,19 @@ fn clicks_reach_listeners_and_inline_handlers() {
 }
 
 #[test]
+fn wheel_and_agent_scroll_use_dom_signs() {
+    let mut t = h();
+    t.site.add("https://a.test/", "text/html", r#"<div style="height:5000px">tall</div>
+      <script>document.addEventListener('wheel', e => { document.title = 'deltaY ' + e.deltaY; });</script>"#);
+    t.open("https://a.test/");
+    t.engine.wheel(100.0, 100.0, 0.0, 120.0, 0, 0);
+    t.settle();
+    assert_eq!(t.engine.snapshot(100)["scrollY"].as_f64(), Some(120.0));
+    assert_eq!(t.eval("document.title"), "\"deltaY 120\"");
+    assert_eq!(t.engine.agent_scroll(-50.0)["scrollY"].as_f64(), Some(70.0));
+}
+
+#[test]
 fn timers_promises_and_animation_frames_run() {
     let mut t = h();
     t.site.add("https://a.test/", "text/html", r#"<script>
