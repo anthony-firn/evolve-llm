@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -24,6 +24,8 @@ type Pages = &'static [(&'static str, &'static str, &'static str)];
 struct Server {
     port: u16,
     connections: Arc<AtomicUsize>,
+    /// The head of every request received
+    heads: Arc<Mutex<Vec<String>>>,
 }
 
 /// Serve `pages` (path, content type, body) on 127.0.0.1, over TLS when `tls`.
@@ -32,6 +34,8 @@ fn serve(tls: bool, pages: Pages) -> Server {
     let port = listener.local_addr().unwrap().port();
     let connections = Arc::new(AtomicUsize::new(0));
     let counter = connections.clone();
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let log = heads.clone();
     let config = tls.then(|| {
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY.to_vec()));
         Arc::new(
@@ -46,18 +50,18 @@ fn serve(tls: bool, pages: Pages) -> Server {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             counter.fetch_add(1, Ordering::SeqCst);
-            let config = config.clone();
+            let (config, log) = (config.clone(), log.clone());
             std::thread::spawn(move || match config {
-                Some(c) => answer(rustls::StreamOwned::new(rustls::ServerConnection::new(c).unwrap(), stream), pages),
-                None => answer(stream, pages),
+                Some(c) => answer(rustls::StreamOwned::new(rustls::ServerConnection::new(c).unwrap(), stream), pages, &log),
+                None => answer(stream, pages, &log),
             });
         }
     });
-    Server { port, connections }
+    Server { port, connections, heads }
 }
 
 /// Answer one request and close.
-fn answer(mut s: impl Read + Write, pages: Pages) {
+fn answer(mut s: impl Read + Write, pages: Pages, heads: &Mutex<Vec<String>>) {
     let mut req = Vec::new();
     let mut buf = [0u8; 4096];
     while !req.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -68,12 +72,8 @@ fn answer(mut s: impl Read + Write, pages: Pages) {
     }
     let head = String::from_utf8_lossy(&req).into_owned();
     let path = head.split_whitespace().nth(1).unwrap_or("/");
-    // `/echo` answers with the request head, so tests can read the headers the client sent.
-    let (status, ct, body) = match pages.iter().find(|(p, _, _)| *p == path) {
-        _ if path == "/echo" => ("200 OK", "text/plain", head.as_str()),
-        Some((_, ct, b)) => ("200 OK", *ct, *b),
-        None => ("404 Not Found", "text/plain", "missing"),
-    };
+    let (status, ct, body) = pages.iter().find(|(p, _, _)| *p == path).map(|(_, ct, b)| ("200 OK", *ct, *b)).unwrap_or(("404 Not Found", "text/plain", "missing"));
+    heads.lock().unwrap().push(head.clone());
     let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     let _ = s.flush();
 }
@@ -153,8 +153,7 @@ fn fetches_a_page_over_tls_from_a_local_test_server() {
     assert_eq!(resp.status, 200);
     assert!(String::from_utf8_lossy(&resp.body).contains("hello over TLS"));
     // The native route names the engine as the panel does.
-    let resp = get(&client, &format!("https://localhost:{}/echo", server.port), None).unwrap();
-    assert!(String::from_utf8_lossy(&resp.body).contains(&format!("\r\nUser-Agent: {}\r\n", crate::identity::USER_AGENT)));
+    assert!(server.heads.lock().unwrap()[0].contains(&format!("\r\nUser-Agent: {}\r\n", crate::identity::USER_AGENT)));
 }
 
 #[test]
@@ -331,5 +330,56 @@ fn a_page_cannot_go_back_to_a_typed_http_address_over_plain_http() {
         engine.reload();
         settle(&mut engine, &notify, |e| e.snapshot(100)["title"] == "Plain").await;
         assert_eq!(plain.connections.load(Ordering::SeqCst), 2);
+    });
+}
+
+/// A page starts a request that fails at once (a blocked port), and in the same script sends the
+/// tab to an address that is refused at once. The request's error handler submits a form, which
+/// is queued until the next turn. By then the refused address's error page has replaced the page.
+fn queue_a_form_behind_a_refused_navigation(action: &str, location: &str) -> Server {
+    let script = format!(
+        "<form id=f></form><script>const f = document.getElementById('f'); const x = new XMLHttpRequest(); x.open('GET', 'https://localhost:25/'); \
+         x.onerror = () => {{ f.action = '{action}'; f.method = 'post'; f.submit() }}; x.send(); location = '{location}'</script>"
+    );
+    serve(true, leak(vec![("/", "text/html", script)]))
+}
+
+#[test]
+fn a_form_a_page_queued_cannot_post_plain_http_as_the_next_page() {
+    let plain = serve(false, &[("/", "text/html", "plain page")]);
+    let typed = format!("http://127.0.0.1:{}/", plain.port);
+    let site = queue_a_form_behind_a_refused_navigation(&format!("{typed}x"), &format!("{typed}y"));
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&typed);
+        settle(&mut engine, &notify, |e| page_url(e) == typed).await;
+        engine.navigate_typed(&format!("https://localhost:{}/", site.port));
+        settle(&mut engine, &notify, |e| page_url(e).starts_with(&typed) && page_url(e) != typed).await;
+        // The refused address's error page is the same origin as the typed one; the form is not.
+        assert_eq!(plain.connections.load(Ordering::SeqCst), 1, "{:?}", plain.heads.lock().unwrap());
+        assert!(!client.log.borrow().iter().any(|e| e.url.ends_with("/x")));
+        assert_eq!(page_url(&engine), format!("{typed}y"));
+    });
+}
+
+#[test]
+fn a_form_a_page_queued_does_not_post_as_the_next_pages_site() {
+    let bank = serve(true, &[("/", "text/html", "<script>document.cookie = 's=1; SameSite=Strict; Secure; Path=/'</script><p>bank")]);
+    let bank_url = format!("https://localhost:{}/", bank.port);
+    // The error page of https://localhost:25/ is the same site as the bank; the page that queued
+    // the form, on 127.0.0.1, is not.
+    let site = queue_a_form_behind_a_refused_navigation(&format!("{bank_url}transfer"), "https://localhost:25/");
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&bank_url);
+        settle(&mut engine, &notify, |e| page_url(e) == bank_url).await;
+        assert!(client.script_cookies(&Url::parse(&bank_url).unwrap()).contains("s=1"));
+        engine.navigate_typed(&format!("https://127.0.0.1:{}/", site.port));
+        settle(&mut engine, &notify, |e| page_url(e).starts_with("https://localhost:") && page_url(e) != bank_url).await;
+        let heads = bank.heads.lock().unwrap();
+        assert!(!heads.iter().any(|h| h.contains("/transfer") || h.contains("Cookie:")), "{heads:?}");
+        assert_eq!(page_url(&engine), "https://localhost:25/");
     });
 }

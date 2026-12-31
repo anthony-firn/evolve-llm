@@ -257,10 +257,11 @@ impl Engine {
     }
 
     fn navigation_from_options(&mut self, nav: NavRequest) {
-        let NavRequest { options, replace, user_activated } = nav;
+        let NavRequest { page, options, replace, user_activated } = nav;
+        // A link or form of a page that is gone must not run as the next page's.
+        let Some(initiator) = self.page.as_ref().filter(|p| p.id == page).map(|p| p.state.url.clone()) else { return };
         let NavigationOptions { url, content_type, method, document_resource, .. } = options;
-        let initiator = self.page.as_ref().map(|p| p.state.url.clone());
-        let mut req = FetchRequest::get(url, initiator, Mode::Navigate, "document");
+        let mut req = FetchRequest::get(url, Some(initiator), Mode::Navigate, "document");
         req.method = method.to_string();
         let ct = content_type.unwrap_or_else(|| "application/x-www-form-urlencoded".into());
         match document_resource {
@@ -432,6 +433,7 @@ impl Engine {
             }
         }
         self.page = None;
+        host::NAVS.with(|n| n.borrow_mut().clear());
         let page = self.build_page(url.clone(), &html, nav.referrer.clone());
         let page_id = page.id;
         self.page = Some(page);
@@ -466,7 +468,7 @@ impl Engine {
                 .chain(self.javascript.then(|| blitz_dom::UserAgentStylesheet::parse(NOSCRIPT_CSS)))
                 .collect(),
             net_provider: Some(Arc::new(PageNet { page: id, initiator: url.clone() })),
-            navigation_provider: Some(Arc::new(PageNavigation)),
+            navigation_provider: Some(Arc::new(PageNavigation { page: id })),
             shell_provider: Some(Arc::new(PageShell)),
             html_parser_provider: Some(Arc::new(crate::html::ScriptHtmlProvider)),
             font_ctx: Some(self.fonts.clone()),
@@ -599,6 +601,8 @@ impl Engine {
 
     fn handle_task(&mut self, task: Task) {
         match task {
+            // A page that is gone gets nothing more (a late stylesheet could still start @imports).
+            Task::Resource { page, .. } if self.page.as_ref().is_none_or(|p| p.id != page) => {}
             Task::Resource { handler, result, .. } => match result {
                 Ok(resp) if resp.status < 400 || resp.status == 0 => handler.bytes(resp.url.to_string(), resp.body.into()),
                 Ok(resp) => handler.bytes(resp.url.to_string(), Default::default()),

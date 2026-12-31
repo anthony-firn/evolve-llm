@@ -16,6 +16,8 @@ Engine changes the web panel shares:
   only "Failed to load module <url>". The reason goes to the console log, not to the page.
 - `history.back()`, `forward()` and `go(n)` from a page are sent as that page's navigation, with
   its `Sec-Fetch-Site` and `Referer`, as links already were.
+- A link or form a page started is dropped once another page has replaced it. It used to run as
+  the new page's own, with that page's site and cookies.
 
 ### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
 

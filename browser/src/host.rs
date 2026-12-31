@@ -65,6 +65,8 @@ pub struct SelectOption {
 }
 
 pub struct NavRequest {
+    /// The page that asked; the engine drops the request once another page has replaced it.
+    pub page: u64,
     pub options: NavigationOptions,
     pub replace: bool,
     pub user_activated: bool,
@@ -160,12 +162,14 @@ fn guess_dest(url: &Url) -> &'static str {
     }
 }
 
-pub struct PageNavigation;
+pub struct PageNavigation {
+    pub page: u64,
+}
 
 impl NavigationProvider for PageNavigation {
     fn navigate_to(&self, options: NavigationOptions) {
         let user_activated = USER_GESTURE.with(|g| g.get());
-        NAVS.with(|n| n.borrow_mut().push(NavRequest { options, replace: false, user_activated }));
+        NAVS.with(|n| n.borrow_mut().push(NavRequest { page: self.page, options, replace: false, user_activated }));
         wake();
     }
 }
