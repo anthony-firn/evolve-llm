@@ -95,6 +95,8 @@ pub struct Engine {
     pub javascript: bool,
     /// How long the last repaint took (style, layout and painting), in milliseconds
     pub last_paint_ms: f64,
+    /// Links and forms dropped because the page that queued them was gone
+    pub dropped_navigations: u64,
     pub css_width: u32,
     pub css_height: u32,
     pub dpr: f32,
@@ -159,6 +161,7 @@ impl Engine {
             last_title: String::new(),
             javascript: true,
             last_paint_ms: 0.0,
+            dropped_navigations: 0,
         }
     }
 
@@ -256,10 +259,17 @@ impl Engine {
         host::start_fetch(req, move |result| Task::Navigation { nav: id, result });
     }
 
+    fn drop_queued_navigations(&mut self) {
+        self.dropped_navigations += host::NAVS.with(|n| n.borrow_mut().drain(..).count()) as u64;
+    }
+
     fn navigation_from_options(&mut self, nav: NavRequest) {
         let NavRequest { page, options, replace, user_activated } = nav;
         // A link or form of a page that is gone must not run as the next page's.
-        let Some(initiator) = self.page.as_ref().filter(|p| p.id == page).map(|p| p.state.url.clone()) else { return };
+        let Some(initiator) = self.page.as_ref().filter(|p| p.id == page).map(|p| p.state.url.clone()) else {
+            self.dropped_navigations += 1;
+            return;
+        };
         let NavigationOptions { url, content_type, method, document_resource, .. } = options;
         let mut req = FetchRequest::get(url, Some(initiator), Mode::Navigate, "document");
         req.method = method.to_string();
@@ -298,7 +308,7 @@ impl Engine {
     /// so the caller decides how to drop it.
     pub fn discard_page(&mut self) -> Option<Page> {
         self.pending = None;
-        host::NAVS.with(|n| n.borrow_mut().clear());
+        self.drop_queued_navigations();
         host::TASKS.with(|t| t.borrow_mut().clear());
         host::USER_GESTURE.with(|g| g.set(false));
         self.frame.clear();
@@ -433,7 +443,7 @@ impl Engine {
             }
         }
         self.page = None;
-        host::NAVS.with(|n| n.borrow_mut().clear());
+        self.drop_queued_navigations();
         let page = self.build_page(url.clone(), &html, nav.referrer.clone());
         let page_id = page.id;
         self.page = Some(page);
@@ -525,11 +535,14 @@ impl Engine {
             if tasks.is_empty() && navs.is_empty() {
                 break;
             }
-            for task in tasks {
-                self.handle_task(task);
-            }
+            // Links and forms first, while the page that queued them is still shown: like other
+            // browsers, the newer navigation then replaces a pending one instead of being dropped
+            // when that one commits.
             for nav in navs {
                 self.navigation_from_options(nav);
+            }
+            for task in tasks {
+                self.handle_task(task);
             }
         }
         let Some(page) = &mut self.page else { return -1.0 };

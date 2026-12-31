@@ -21,6 +21,8 @@ Engine changes the web panel shares:
 - `onload`, `onerror`, `onmessage` and the other handler properties of `XMLHttpRequest`,
   `WebSocket`, `AbortSignal`, `MessagePort` and `matchMedia` lists run once per event. They ran
   twice, so a handler that sent a request sent it twice.
+- A link clicked while another page is still loading opens, as in other browsers. It was dropped
+  when the earlier page arrived in the same moment.
 
 ### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
 

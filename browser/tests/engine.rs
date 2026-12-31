@@ -290,6 +290,21 @@ fn event_handler_properties_run_once_per_event() {
 }
 
 #[test]
+fn a_link_clicked_while_another_navigation_is_pending_wins() {
+    let mut t = h();
+    t.site.add("https://a.test/", "text/html", "<a id=l href=/c>c</a>");
+    t.site.add("https://a.test/b", "text/html", "<p>b");
+    t.site.add("https://a.test/c", "text/html", "<p>c");
+    t.open("https://a.test/");
+    // The answer for /b is already queued when the link is clicked on the page still shown.
+    t.engine.navigate_typed("https://a.test/b");
+    t.engine.evaluate("document.getElementById('l').click()");
+    t.settle();
+    assert_eq!(t.eval("location.href"), "\"https://a.test/c\"");
+    assert_eq!(t.engine.dropped_navigations, 0);
+}
+
+#[test]
 fn cookies_from_responses_and_script() {
     let mut t = h();
     t.site.add_with("https://a.test/", 200, "text/html", "<p>hi</p>", &[("Set-Cookie", "session=abc; HttpOnly; Path=/"), ("Set-Cookie", "theme=dark; Path=/")]);

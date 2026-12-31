@@ -360,6 +360,7 @@ fn a_form_a_page_queued_cannot_post_plain_http_as_the_next_page() {
         assert_eq!(plain.connections.load(Ordering::SeqCst), 1, "{:?}", plain.heads.lock().unwrap());
         assert!(!client.log.borrow().iter().any(|e| e.url.ends_with("/x")));
         assert_eq!(page_url(&engine), format!("{typed}y"));
+        assert_eq!(engine.dropped_navigations, 1, "the form was queued and then dropped");
     });
 }
 
@@ -381,5 +382,6 @@ fn a_form_a_page_queued_does_not_post_as_the_next_pages_site() {
         let heads = bank.heads.lock().unwrap();
         assert!(!heads.iter().any(|h| h.contains("/transfer") || h.contains("Cookie:")), "{heads:?}");
         assert_eq!(page_url(&engine), "https://localhost:25/");
+        assert_eq!(engine.dropped_navigations, 1, "the form was queued and then dropped");
     });
 }
