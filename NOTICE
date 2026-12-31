@@ -59,7 +59,8 @@ Copyright (c) 2019 Paul Miller (https://paulmillr.com), MIT License (reproduced 
 
 --------------------------------------------------------------------------------
 
-browser/fonts/ holds the fonts the browser engine loads, each with its licence:
+browser/fonts/ holds the fonts the browser engine loads, which the native shell (browser/native)
+also compiles into its program, each with its licence:
 
 - Liberation Sans, Serif and Mono 2.1.5 (https://github.com/liberationfonts/liberation-fonts):
   Digitized data copyright (c) 2010 Google Corporation, with Reserved Font Arimo, Tinos and

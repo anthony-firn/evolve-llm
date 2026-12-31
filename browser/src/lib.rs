@@ -17,6 +17,10 @@ pub mod identity;
 pub mod js;
 pub mod net;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod native;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod native_tests;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod testing;
 #[cfg(target_arch = "wasm32")]
 pub mod web;

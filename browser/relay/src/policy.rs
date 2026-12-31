@@ -46,6 +46,10 @@ fn forbidden_v6(ip: Ipv6Addr) -> bool {
     if s[..5] == [0, 0, 0, 0, 0] && (s[5] == 0xffff || s[5] == 0) {
         return forbidden_v4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
     }
+    // SIIT IPv4-translated ::ffff:0:a.b.c.d (RFC 2765) is never a public destination
+    if s[..4] == [0, 0, 0, 0] && s[4] == 0xffff && s[5] == 0 {
+        return true;
+    }
     // NAT64 64:ff9b::/96 embeds an IPv4 address in the last 32 bits
     if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
         return forbidden_v4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
@@ -62,6 +66,7 @@ fn forbidden_v6(ip: Ipv6Addr) -> bool {
         || (s[0] == 0x2001 && s[1] < 0x200 && s[1] != 0) // IETF protocol assignments 2001::/23 except Teredo below
         || (s[0] == 0x2001 && s[1] == 0) // Teredo 2001::/32 (tunnels to arbitrary IPv4 hosts)
         || s[..4] == [0x100, 0, 0, 0] // discard-only 100::/64
+        || s[..3] == [0x64, 0xff9b, 1] // local-use NAT64 64:ff9b:1::/48
 }
 
 pub const DEFAULT_PORTS: &[u16] = &[80, 443];
@@ -140,6 +145,7 @@ mod tests {
             "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "fec0::1", "ff02::1", "2001:db8::1", "2001::1",
             "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:192.168.0.1", "::ffff:169.254.169.254", "::127.0.0.1",
             "64:ff9b::7f00:1", "64:ff9b::a00:1", "2002:c0a8:101::1", "2002:7f00:1::", "100::1",
+            "::ffff:0:7f00:1", "::ffff:0:808:808", "64:ff9b:1::808:808", "64:ff9b:1:ffff::1",
         ] {
             assert!(is_forbidden(ip(s)), "{s} should be blocked");
         }

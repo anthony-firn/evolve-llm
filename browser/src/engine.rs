@@ -24,7 +24,9 @@ use std::str::FromStr;
 use std::sync::Arc;
 use url::Url;
 
-const EXTRA_UA_CSS: &str = "noscript { display: none !important; } evolve-fragment, evolve-shadow-root { display: contents; } template { display: none !important; }
+/// Without a script runtime, `<noscript>` content shows as it does in other browsers.
+const NOSCRIPT_CSS: &str = "noscript { display: none !important; }";
+const EXTRA_UA_CSS: &str = "evolve-fragment, evolve-shadow-root { display: contents; } template { display: none !important; }
 select { display: inline-block; box-sizing: border-box; border: 1px solid #767676; border-radius: 3px; padding: 1px 22px 1px 4px; background: #fff linear-gradient(45deg, transparent 50%, #555 50%) no-repeat right 9px center / 5px 5px; color: #000; font: 13.33px sans-serif; min-width: 3em; min-height: 1.5em; white-space: nowrap; overflow: hidden; vertical-align: middle; }
 select > option, select > optgroup { display: none; }
 select > option[selected], select > optgroup > option[selected] { display: block; }
@@ -89,6 +91,10 @@ struct HistoryEntry {
 }
 
 pub struct Engine {
+    /// Run page scripts. When off, pages render without a JavaScript runtime.
+    pub javascript: bool,
+    /// How long the last repaint took (style, layout and painting), in milliseconds
+    pub last_paint_ms: f64,
     pub css_width: u32,
     pub css_height: u32,
     pub dpr: f32,
@@ -151,6 +157,8 @@ impl Engine {
             suppress_text: None,
             last_url_event: String::new(),
             last_title: String::new(),
+            javascript: true,
+            last_paint_ms: 0.0,
         }
     }
 
@@ -203,7 +211,11 @@ impl Engine {
                 }
             });
         match url {
-            Some(url) => self.start_navigation(FetchRequest::get(url, None, Mode::Navigate, "document"), false, None, true),
+            Some(url) => {
+                let mut req = FetchRequest::get(url, None, Mode::Navigate, "document");
+                req.typed = true;
+                self.start_navigation(req, false, None, true);
+            }
             None => host::emit(OutEvent::Error { text: format!("{input} is not a valid address") }),
         }
     }
@@ -236,7 +248,10 @@ impl Engine {
         }
         self.nav_seq += 1;
         let id = self.nav_seq;
-        self.pending = Some(PendingNav { id, url: req.url.clone(), replace, history_index, referrer });
+        // A failed navigation's error page stays under the address that was really tried, so the
+        // address strip never offers a plain http address that HTTPS-only upgraded.
+        let url = host::loader().first_url(&req);
+        self.pending = Some(PendingNav { id, url, replace, history_index, referrer });
         self.set_loading(true, req.url.as_str());
         host::start_fetch(req, move |result| Task::Navigation { nav: id, result });
     }
@@ -266,10 +281,10 @@ impl Engine {
     }
 
     pub fn back(&mut self) {
-        self.go(-1);
+        self.go(-1, None);
     }
     pub fn forward(&mut self) {
-        self.go(1);
+        self.go(1, None);
     }
     pub fn reload(&mut self) {
         if let Some(entry) = self.history.get(self.history_index).cloned() {
@@ -277,13 +292,28 @@ impl Engine {
             self.start_navigation(FetchRequest::get(entry.url, initiator, Mode::Navigate, "document"), true, None, true);
         }
     }
+    /// Forget the page and everything it queued: navigations, results of its requests and its
+    /// last frame. For when the engine stopped in the middle of the page's work. Returns the page
+    /// so the caller decides how to drop it.
+    pub fn discard_page(&mut self) -> Option<Page> {
+        self.pending = None;
+        host::NAVS.with(|n| n.borrow_mut().clear());
+        host::TASKS.with(|t| t.borrow_mut().clear());
+        host::USER_GESTURE.with(|g| g.set(false));
+        self.frame.clear();
+        self.frame_ready = false;
+        self.page.take()
+    }
+
     pub fn stop(&mut self) {
         self.pending = None;
         let url = self.page.as_ref().map(|p| p.state.url.to_string()).unwrap_or_default();
         self.set_loading(false, &url);
     }
 
-    fn go(&mut self, delta: i32) {
+    /// Move through history. `initiator` is the page that asked (history.back() and the like),
+    /// None for the person, so HTTPS-only treats a page's traversal like its other navigations.
+    fn go(&mut self, delta: i32, initiator: Option<Url>) {
         let target = self.history_index as i64 + delta as i64;
         if delta == 0 {
             return self.reload();
@@ -315,7 +345,8 @@ impl Engine {
             host::request_redraw();
             return;
         }
-        self.start_navigation(FetchRequest::get(entry.url, None, Mode::Navigate, "document"), false, Some(target), true);
+        let user = initiator.is_none() || host::USER_GESTURE.with(|g| g.get());
+        self.start_navigation(FetchRequest::get(entry.url, initiator, Mode::Navigate, "document"), false, Some(target), user);
     }
 
     fn push_history(&mut self, entry: HistoryEntry, replace: bool) {
@@ -430,7 +461,10 @@ impl Engine {
         let config = DocumentConfig {
             viewport: Some(self.blitz_viewport()),
             base_url: Some(url.to_string()),
-            ua_stylesheets: vec![blitz_dom::UserAgentStylesheet::default_sheet(), blitz_dom::UserAgentStylesheet::parse(EXTRA_UA_CSS)],
+            ua_stylesheets: [blitz_dom::UserAgentStylesheet::default_sheet(), blitz_dom::UserAgentStylesheet::parse(EXTRA_UA_CSS)]
+                .into_iter()
+                .chain(self.javascript.then(|| blitz_dom::UserAgentStylesheet::parse(NOSCRIPT_CSS)))
+                .collect(),
             net_provider: Some(Arc::new(PageNet { page: id, initiator: url.clone() })),
             navigation_provider: Some(Arc::new(PageNavigation)),
             shell_provider: Some(Arc::new(PageShell)),
@@ -438,21 +472,25 @@ impl Engine {
             font_ctx: Some(self.fonts.clone()),
             ..Default::default()
         };
-        let mut doc = Box::new(crate::html::document(html, config));
+        let mut doc = Box::new(crate::html::document(html, config, self.javascript));
         let origin = url.origin().ascii_serialization();
         let local = self.local.entry(origin.clone()).or_default().clone();
         let session = self.session.entry(origin).or_default().clone();
         let mut state = PageState::new(id, url.clone(), referrer, local, session);
         state.viewport = (self.css_width as f32, self.css_height as f32, self.dpr);
         state.now = crate::clock::now();
-        let js = match JsRuntime::new(id, &url).and_then(|js| {
-            let _s = js::enter(&mut doc, &mut state);
-            js.install_prelude().map(|_| js)
-        }) {
-            Ok(js) => Some(js),
-            Err(e) => {
-                host::emit(OutEvent::Console { level: "error".into(), text: format!("JavaScript is unavailable on this page: {e}") });
-                None
+        let js = if !self.javascript {
+            None
+        } else {
+            match JsRuntime::new(id, &url).and_then(|js| {
+                let _s = js::enter(&mut doc, &mut state);
+                js.install_prelude().map(|_| js)
+            }) {
+                Ok(js) => Some(js),
+                Err(e) => {
+                    host::emit(OutEvent::Console { level: "error".into(), text: format!("JavaScript is unavailable on this page: {e}") });
+                    None
+                }
             }
         };
         let mut page = Page {
@@ -528,7 +566,7 @@ impl Engine {
                         self.emit_url();
                     }
                 }
-                HistoryOp::Go(n) => self.go(n),
+                HistoryOp::Go(n) => self.go(n, Some(page_url.clone())),
             }
         }
         if let Some((url, replace)) = navs.into_iter().last() {
@@ -585,6 +623,9 @@ impl Engine {
                 }
             }
             Task::JsFetch { page, id, result } => {
+                if let Err(e) = &result {
+                    host::emit(OutEvent::Console { level: "error".into(), text: format!("A request failed: {e}") });
+                }
                 let Some(p) = self.page.as_mut().filter(|p| p.id == page) else { return };
                 let Some(js) = &p.js else { return };
                 let _s = js::enter(&mut p.doc, &mut p.state);
@@ -629,6 +670,7 @@ impl Engine {
         if !redraw && !page.state.layout_dirty && !animating {
             return;
         }
+        let started = crate::clock::now();
         page.doc.resolve(now / 1000.0);
         page.state.layout_dirty = false;
         if page.doc.has_pending_critical_resources() {
@@ -655,6 +697,12 @@ impl Engine {
             &mut self.frame,
         );
         self.frame_ready = true;
+        self.last_paint_ms = crate::clock::now() - started;
+    }
+
+    /// The last painted frame (RGBA), whether or not it was taken.
+    pub fn last_frame(&self) -> Option<&[u8]> {
+        (!self.frame.is_empty()).then_some(&self.frame[..])
     }
 
     pub fn take_frame(&mut self) -> Option<&[u8]> {
@@ -1624,10 +1672,12 @@ fn key_event(kind: &str, key: &str, code: &str, mods: u32, repeat: bool) -> Blit
 
 // ---------------------------------------------------------------------- helpers
 
+/// Page script gets a bare "Failed to fetch": the route's error text would tell it which names
+/// resolve to local addresses.
 fn fetch_result_args(id: u32, result: Result<FetchResponse, String>, ctx: &mut boa_engine::Context) -> Vec<JsValue> {
     use boa_engine::object::builtins::{JsArray, JsUint8Array};
     match result {
-        Err(e) => vec![JsValue::from(id as f64), js::js_str(&e), JsValue::from(0), js::js_str(""), js::js_str(""), JsArray::new(ctx).map(JsValue::from).unwrap_or(JsValue::null()), JsValue::null(), JsValue::from(false)],
+        Err(_) => vec![JsValue::from(id as f64), js::js_str("Failed to fetch"), JsValue::from(0), js::js_str(""), js::js_str(""), JsArray::new(ctx).map(JsValue::from).unwrap_or(JsValue::null()), JsValue::null(), JsValue::from(false)],
         Ok(resp) => {
             let pairs: Vec<JsValue> = resp.headers.iter().map(|(k, v)| JsValue::from(JsArray::from_iter([js::js_str(&k.to_ascii_lowercase()), js::js_str(v)], ctx))).collect();
             let headers = JsArray::from_iter(pairs, ctx);

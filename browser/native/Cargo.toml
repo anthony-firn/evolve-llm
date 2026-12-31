@@ -1,0 +1,21 @@
+[package]
+name = "evolve-browser-native"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Evolve Browser as a native Linux (Wayland) program: one window, the engine's CPU painter, direct HTTPS"
+
+[dependencies]
+evolve-browser = { path = ".." }
+# Window, input and presentation of CPU frames (Wayland only; see THIRD-PARTY.md)
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen"] }
+softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen"] }
+# Already in the engine's dependency tree: the address field is drawn with the same text and
+# painting stack as pages, and screenshots are written as PNG.
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "io-util"] }
+anyrender = "0.14"
+anyrender_vello_cpu = { version = "0.18", default-features = false }
+parley = { version = "0.12", default-features = false, features = ["std"] }
+peniko = "0.6"
+kurbo = "0.13"
+png = "0.18"

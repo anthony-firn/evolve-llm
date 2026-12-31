@@ -1,13 +1,18 @@
-//! The HTTP client: TLS (rustls) over Tor or Wisp streams, connection pooling, redirects, cookies
-//! with SameSite rules, CORS for script requests, and content decoding.
+//! The HTTP client: TLS (rustls) over Tor or Wisp streams in WebAssembly, or direct TCP natively;
+//! connection pooling, redirects, cookies with SameSite rules, CORS for script requests, and
+//! content decoding.
 
 use super::http::{self, Framing, ResponseHead};
 use super::{Credentials, FetchRequest, FetchResponse, LogEntry, Mode, Redirect};
 use super::policy::{self, Context};
+#[cfg(not(target_arch = "wasm32"))]
+use super::direct::{self, Policy, TcpConn};
+#[cfg(target_arch = "wasm32")]
 use super::tor::{TorNet, TorStream};
+#[cfg(target_arch = "wasm32")]
 use super::wisp::{Mux, WispStream};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::{poll_fn, Future};
 use std::io::{Read, Write};
 use std::pin::pin;
@@ -15,7 +20,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Poll, Waker};
 use url::Url;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 
 const PER_HOST: usize = 6;
@@ -25,10 +32,16 @@ const TIMEOUT_MS: i32 = 45_000;
 pub const TOR_ROUTE: &str = "tor:";
 
 enum Route {
+    #[cfg(target_arch = "wasm32")]
     Tor(TorNet),
+    #[cfg(target_arch = "wasm32")]
     Wisp(Mux),
+    /// Native builds: TCP from this computer, public addresses only
+    #[cfg(not(target_arch = "wasm32"))]
+    Direct(Policy),
 }
 
+#[cfg(target_arch = "wasm32")]
 impl Route {
     fn new(url: &str) -> Self {
         if url.trim().eq_ignore_ascii_case(TOR_ROUTE) || url.trim().eq_ignore_ascii_case("tor") {
@@ -47,21 +60,33 @@ impl Route {
 
 /// One TCP connection to a website, over whichever route is in use.
 enum Stream {
+    #[cfg(target_arch = "wasm32")]
     Tor(TorStream),
+    #[cfg(target_arch = "wasm32")]
     Wisp(WispStream),
+    #[cfg(not(target_arch = "wasm32"))]
+    Tcp(TcpConn),
 }
 
 impl Stream {
     async fn read(&mut self) -> Result<Option<Vec<u8>>, String> {
         match self {
+            #[cfg(target_arch = "wasm32")]
             Stream::Tor(s) => s.read().await,
+            #[cfg(target_arch = "wasm32")]
             Stream::Wisp(s) => s.read().await,
+            #[cfg(not(target_arch = "wasm32"))]
+            Stream::Tcp(s) => s.read().await,
         }
     }
     async fn write(&mut self, data: &[u8]) -> Result<(), String> {
         match self {
+            #[cfg(target_arch = "wasm32")]
             Stream::Tor(s) => s.write(data).await,
+            #[cfg(target_arch = "wasm32")]
             Stream::Wisp(s) => s.write(data).await,
+            #[cfg(not(target_arch = "wasm32"))]
+            Stream::Tcp(s) => s.write(data).await,
         }
     }
 }
@@ -197,17 +222,41 @@ pub struct Client {
     pub accept_language: RefCell<String>,
     pub cookies_changed: Cell<bool>,
     pub log: RefCell<Vec<LogEntry>>,
+    /// HTTPS-only mode (on natively), see `policy::https_only`
+    pub https_only: Cell<bool>,
+    /// Origins the person typed with `http://` in this session (the client's lifetime)
+    pub insecure_origins: RefCell<HashSet<String>>,
 }
 
 impl Client {
+    #[cfg(target_arch = "wasm32")]
     pub fn new(relay_url: &str, cookies_json: Option<&str>) -> Self {
+        Self::with_route(Route::new(relay_url), cookies_json)
+    }
+
+    /// The native client: direct TCP to public addresses, HTTPS-only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn direct(policy: Policy, cookies_json: Option<&str>) -> Self {
+        let client = Self::with_route(Route::Direct(policy), cookies_json);
+        client.https_only.set(true);
+        client
+    }
+
+    /// The same client with another TLS configuration (tests trust a local certificate this way).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub fn with_tls_config(mut self, config: Arc<rustls::ClientConfig>) -> Self {
+        self.tls = config;
+        self
+    }
+
+    fn with_route(route: Route, cookies_json: Option<&str>) -> Self {
         let psl = Some(policy::suffix_list().clone());
         let jar = cookies_json
             .and_then(|json| cookie_store::serde::json::load_all(json.as_bytes()).ok())
             .map(|jar| jar.with_suffix_list(psl.clone().unwrap()))
             .unwrap_or_else(|| cookie_store::CookieStore::new_with_public_suffix(psl));
         Client {
-            route: RefCell::new(Route::new(relay_url)),
+            route: RefCell::new(route),
             tls: super::tls::config(),
             jar: RefCell::new(jar),
             pool: RefCell::default(),
@@ -217,10 +266,13 @@ impl Client {
             accept_language: RefCell::new("en-US,en;q=0.9".into()),
             cookies_changed: Cell::new(false),
             log: RefCell::default(),
+            https_only: Cell::new(false),
+            insecure_origins: RefCell::default(),
         }
     }
 
     /// Switch the route: `tor:` or a relay's ws(s):// URL. Open connections are dropped.
+    #[cfg(target_arch = "wasm32")]
     pub fn set_relay(&self, url: &str) {
         if self.route.borrow().url() != Route::new(url).url() {
             *self.route.borrow_mut() = Route::new(url);
@@ -230,6 +282,7 @@ impl Client {
 
     /// Start connecting the route before the first request needs it (the Tor bridge and first
     /// circuit take several seconds).
+    #[cfg(target_arch = "wasm32")]
     pub fn prepare(&self) {
         if let Route::Tor(t) = &*self.route.borrow() {
             let t = t.clone();
@@ -239,10 +292,12 @@ impl Client {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
     pub fn relay_url(&self) -> String {
         self.route.borrow().url()
     }
 
+    #[cfg(target_arch = "wasm32")]
     pub fn relay_open(&self) -> bool {
         match &*self.route.borrow() {
             Route::Tor(t) => t.is_ready(),
@@ -262,6 +317,15 @@ impl Client {
     }
 
     /// `document.cookie` for a page: every matching cookie except HttpOnly ones.
+    /// The address the first hop of `req` asks for (HTTPS-only may upgrade it), changing nothing.
+    pub fn first_url(&self, req: &FetchRequest) -> Url {
+        let mut url = req.url.clone();
+        if self.https_only.get() && url.scheme() == "http" {
+            let _ = https_only_hop(req, &mut url, 0, &mut self.insecure_origins.borrow().clone());
+        }
+        url
+    }
+
     pub fn script_cookies(&self, url: &Url) -> String {
         self.jar
             .borrow()
@@ -304,9 +368,9 @@ impl Client {
     }
 
     pub async fn fetch(&self, mut req: FetchRequest) -> Result<FetchResponse, String> {
-        let started = js_sys::Date::now();
-        let first_url = req.url.to_string();
-        let result = self.fetch_inner(&mut req).await;
+        let started = crate::clock::now();
+        let mut first_url = req.url.to_string();
+        let result = self.fetch_inner(&mut req, &mut first_url).await;
         let mut log = self.log.borrow_mut();
         if log.len() > 400 {
             log.drain(..200);
@@ -316,19 +380,26 @@ impl Client {
             url: first_url,
             status: result.as_ref().map(|r| r.status).unwrap_or(0),
             bytes: result.as_ref().map(|r| r.body.len()).unwrap_or(0),
-            ms: js_sys::Date::now() - started,
+            ms: crate::clock::now() - started,
             dest: req.dest,
             error: result.as_ref().err().cloned(),
         });
         result
     }
 
-    async fn fetch_inner(&self, req: &mut FetchRequest) -> Result<FetchResponse, String> {
+    /// `first_url` becomes the address the first hop really asked for (after an upgrade to https).
+    async fn fetch_inner(&self, req: &mut FetchRequest, first_url: &mut String) -> Result<FetchResponse, String> {
         let mut redirected = false;
         // The serialized origin of the initiator; becomes "null" after a cross-origin redirect.
         let mut origin = req.initiator.as_ref().map(|u| u.origin().ascii_serialization());
-        for _ in 0..20 {
+        for hop in 0..20 {
             match req.url.scheme() {
+                "http" | "https" if policy::bad_port(&req.url) => return Err(format!("{} uses a blocked port", req.url.host_str().unwrap_or_default())),
+                "http" | "https" if self.https_only.get() => {
+                    let mut url = req.url.clone();
+                    https_only_hop(req, &mut url, hop, &mut self.insecure_origins.borrow_mut())?;
+                    req.url = url;
+                }
                 "http" | "https" => {}
                 "data" => {
                     let (mime, body) = http::parse_data_url(req.url.as_str())?;
@@ -338,6 +409,9 @@ impl Client {
                     return Ok(FetchResponse { url: req.url.clone(), status: 200, status_text: "OK".into(), headers: vec![("Content-Type".into(), "text/html".into())], body: vec![], redirected });
                 }
                 other => return Err(format!("The browser cannot load {other}: URLs")),
+            }
+            if hop == 0 {
+                *first_url = req.url.to_string();
             }
             let cross_origin = req.mode == Mode::Cors && req.initiator.as_ref().is_some_and(|i| !policy::same_origin(i, &req.url));
             let with_credentials = match req.credentials {
@@ -409,6 +483,7 @@ impl Client {
             redirect: Redirect::Error,
             dest: "empty",
             user_activated: false,
+            typed: false,
         };
         let (head, _) = self.send(&pre, None, Some(origin)).await?;
         if !(200..300).contains(&head.status) {
@@ -493,7 +568,10 @@ impl Client {
             Mode::Navigate => policy::site(&req.url),
             _ => req.initiator.as_ref().filter(|u| matches!(u.scheme(), "http" | "https")).map(policy::site).unwrap_or_else(|| policy::site(&req.url)),
         };
+        #[cfg(target_arch = "wasm32")]
         let tor = matches!(&*self.route.borrow(), Route::Tor(_));
+        #[cfg(not(target_arch = "wasm32"))]
+        let tor = false;
         let key = if tor { format!("{}://{}:{}#{}", req.url.scheme(), host, port, first_party) } else { format!("{}://{}:{}", req.url.scheme(), host, port) };
         let host_header = match req.url.port() {
             Some(p) => format!("{host}:{p}"),
@@ -532,16 +610,28 @@ impl Client {
     }
 
     async fn open(&self, host: &str, port: u16, tls: bool, first_party: &str) -> Result<Conn, String> {
+        let _ = first_party;
         let route = match &*self.route.borrow() {
+            #[cfg(target_arch = "wasm32")]
             Route::Tor(t) => Route::Tor(t.clone()),
+            #[cfg(target_arch = "wasm32")]
             Route::Wisp(m) => Route::Wisp(m.clone()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Route::Direct(p) => Route::Direct(*p),
         };
         let stream = match route {
+            #[cfg(not(target_arch = "wasm32"))]
+            Route::Direct(policy) => match with_timeout(direct::connect(host, port, policy), 30_000).await {
+                Some(stream) => Stream::Tcp(stream?),
+                None => return Err(format!("Could not connect to {host}")),
+            },
             // The first Tor connection also waits for the bridge and the first circuit.
+            #[cfg(target_arch = "wasm32")]
             Route::Tor(t) => match with_timeout(t.connect(host, port, first_party), 90_000).await {
                 Some(stream) => Stream::Tor(stream?),
                 None => return Err(format!("Tor could not reach {host}:{port} within 90 seconds")),
             },
+            #[cfg(target_arch = "wasm32")]
             Route::Wisp(m) => Stream::Wisp(m.connect(host, port).await?),
         };
         let io = if tls {
@@ -706,6 +796,7 @@ impl Drop for Ticket<'_> {
 }
 
 /// A future that resolves after `ms` milliseconds (uses the global `setTimeout`).
+#[cfg(target_arch = "wasm32")]
 pub fn sleep(ms: i32) -> wasm_bindgen_futures::JsFuture {
     let promise = js_sys::Promise::new(&mut |resolve, _| {
         let global = js_sys::global();
@@ -717,6 +808,9 @@ pub fn sleep(ms: i32) -> wasm_bindgen_futures::JsFuture {
     });
     wasm_bindgen_futures::JsFuture::from(promise)
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use direct::sleep;
 
 /// Run a future with a deadline. `None` means it timed out.
 pub async fn with_timeout<T>(fut: impl Future<Output = T>, ms: i32) -> Option<T> {
@@ -736,3 +830,10 @@ pub async fn with_timeout<T>(fut: impl Future<Output = T>, ms: i32) -> Option<T>
 
 #[allow(dead_code)]
 fn _assert_rc(_: Rc<Client>) {}
+
+/// HTTPS-only for one hop of `req`. Only the person's own request counts as typed, not where it
+/// redirects.
+fn https_only_hop(req: &FetchRequest, url: &mut Url, hop: usize, exceptions: &mut HashSet<String>) -> Result<(), String> {
+    let top_level = req.mode == Mode::Navigate && req.dest == "document";
+    policy::https_only(url, hop == 0 && req.typed, top_level, req.initiator.as_ref(), exceptions)
+}

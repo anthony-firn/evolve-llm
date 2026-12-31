@@ -1559,7 +1559,7 @@
   function hostFetchDone(id, error, status, statusText, url, headers, body, redirected) {
     const f = fetches.get(id); if (!f) return; fetches.delete(id);
     if (f.kind === 'xhr') return f.done(error, status, statusText, url, headers, body);
-    if (error) return f.reject(new TypeError('Failed to fetch' + (error ? ' (' + error + ')' : '')));
+    if (error) return f.reject(new TypeError('Failed to fetch'));
     if (status === 0 && redirected) return f.resolve(new Response(null, { status: 0, type: 'opaqueredirect', url }));
     f.resolve(new Response(body, { status, statusText, headers, url, redirected, _raw: true }));
   }

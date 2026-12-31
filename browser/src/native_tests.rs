@@ -1,0 +1,335 @@
+//! The native route against servers on this computer: TLS through the engine's rustls client, the
+//! private-address block (and the test-only policy that lifts it, which only exists in test
+//! builds), HTTPS-only, and pages loaded by the engine through the native loader.
+
+use crate::engine::Engine;
+use crate::net::client::Client;
+use crate::net::direct::Policy;
+use crate::net::{FetchRequest, FetchResponse, Mode};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use std::future::Future;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use url::Url;
+
+const CERT: &[u8] = include_bytes!("../tests/fixtures/tls/localhost.der");
+const KEY: &[u8] = include_bytes!("../tests/fixtures/tls/localhost-test-only-key.der");
+
+type Pages = &'static [(&'static str, &'static str, &'static str)];
+
+struct Server {
+    port: u16,
+    connections: Arc<AtomicUsize>,
+}
+
+/// Serve `pages` (path, content type, body) on 127.0.0.1, over TLS when `tls`.
+fn serve(tls: bool, pages: Pages) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let counter = connections.clone();
+    let config = tls.then(|| {
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY.to_vec()));
+        Arc::new(
+            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![CertificateDer::from(CERT.to_vec())], key)
+                .unwrap(),
+        )
+    });
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            counter.fetch_add(1, Ordering::SeqCst);
+            let config = config.clone();
+            std::thread::spawn(move || match config {
+                Some(c) => answer(rustls::StreamOwned::new(rustls::ServerConnection::new(c).unwrap(), stream), pages),
+                None => answer(stream, pages),
+            });
+        }
+    });
+    Server { port, connections }
+}
+
+/// Answer one request and close.
+fn answer(mut s: impl Read + Write, pages: Pages) {
+    let mut req = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => req.extend_from_slice(&buf[..n]),
+        }
+    }
+    let head = String::from_utf8_lossy(&req).into_owned();
+    let path = head.split_whitespace().nth(1).unwrap_or("/");
+    // `/echo` answers with the request head, so tests can read the headers the client sent.
+    let (status, ct, body) = match pages.iter().find(|(p, _, _)| *p == path) {
+        _ if path == "/echo" => ("200 OK", "text/plain", head.as_str()),
+        Some((_, ct, b)) => ("200 OK", *ct, *b),
+        None => ("404 Not Found", "text/plain", "missing"),
+    };
+    let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let _ = s.flush();
+}
+
+/// A native client that trusts only the test certificate.
+fn client(policy: Policy) -> Rc<Client> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CertificateDer::from(CERT.to_vec())).unwrap();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Rc::new(Client::direct(policy, None).with_tls_config(Arc::new(config)))
+}
+
+fn run<T>(f: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&runtime, f)
+}
+
+/// A page's image request, or with no `initiator` an address the person typed.
+fn get(client: &Client, url: &str, initiator: Option<&str>) -> Result<FetchResponse, String> {
+    let url = Url::parse(url).unwrap();
+    let req = match initiator {
+        Some(page) => FetchRequest::get(url, Some(Url::parse(page).unwrap()), Mode::NoCors, "image"),
+        None => FetchRequest { typed: true, ..FetchRequest::get(url, None, Mode::Navigate, "document") },
+    };
+    run(client.fetch(req))
+}
+
+/// An engine that loads through `client` on this thread, and its wake-up signal.
+fn engine(client: &Rc<Client>) -> (Engine, Rc<tokio::sync::Notify>) {
+    let notify = Rc::new(tokio::sync::Notify::new());
+    let n = notify.clone();
+    crate::native::install(client.clone(), move || n.notify_one());
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
+    let mut engine = Engine::new(crate::fonts::font_context(&crate::fonts::load_dir(&dir)), None);
+    engine.resize(800, 600, 1.0);
+    (engine, notify)
+}
+
+/// Run the engine until its navigation has finished, nothing is queued and `ready` holds.
+async fn settle(engine: &mut Engine, notify: &tokio::sync::Notify, mut ready: impl FnMut(&mut Engine) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut loading = true;
+    loop {
+        let next = engine.tick(crate::clock::now());
+        for event in crate::host::OUT.with(|o| o.borrow_mut().drain(..).collect::<Vec<_>>()) {
+            if let crate::host::OutEvent::Loading { loading: l, .. } = event {
+                loading = l;
+            }
+        }
+        if !loading && !crate::native::busy() && ready(engine) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the engine did not settle");
+        let wait = if next < 0.0 { 50.0 } else { next.min(50.0) };
+        let _ = tokio::time::timeout(Duration::from_micros((wait * 1000.0) as u64), notify.notified()).await;
+    }
+}
+
+fn page_url(engine: &Engine) -> String {
+    engine.page.as_ref().map(|p| p.state.url.to_string()).unwrap_or_default()
+}
+
+fn leak(pages: Vec<(&'static str, &'static str, String)>) -> Pages {
+    Box::leak(pages.into_iter().map(|(p, ct, body)| (p, ct, &*Box::leak(body.into_boxed_str()))).collect::<Vec<_>>().into_boxed_slice())
+}
+
+#[test]
+fn fetches_a_page_over_tls_from_a_local_test_server() {
+    let server = serve(true, &[("/", "text/html", "<title>Local</title><p>hello over TLS")]);
+    let client = client(Policy::allow_private_for_tests());
+    let resp = get(&client, &format!("https://localhost:{}/", server.port), None).unwrap();
+    assert_eq!(resp.status, 200);
+    assert!(String::from_utf8_lossy(&resp.body).contains("hello over TLS"));
+    // The native route names the engine as the panel does.
+    let resp = get(&client, &format!("https://localhost:{}/echo", server.port), None).unwrap();
+    assert!(String::from_utf8_lossy(&resp.body).contains(&format!("\r\nUser-Agent: {}\r\n", crate::identity::USER_AGENT)));
+}
+
+#[test]
+fn refuses_loopback_after_resolution_without_the_test_only_flag() {
+    let server = serve(true, &[("/", "text/html", "secret")]);
+    let client = client(Policy::public());
+    for host in ["localhost", "127.0.0.1", "[::1]", "0x7f.0.0.1"] {
+        let err = get(&client, &format!("https://{host}:{}/", server.port), None).unwrap_err();
+        assert!(err.contains("is a private or local address"), "{host}: {err}");
+    }
+    assert_eq!(server.connections.load(Ordering::SeqCst), 0, "nothing may connect to the local server");
+}
+
+#[test]
+fn https_only_refuses_page_http_and_allows_a_typed_http_address() {
+    let server = serve(false, &[("/", "text/html", "plain page"), ("/a.png", "image/png", "png")]);
+    let client = client(Policy::allow_private_for_tests());
+    let plain = format!("http://127.0.0.1:{}/", server.port);
+    // A page asks for plain http on a non-default port: no upgrade is possible, so it is refused.
+    let err = get(&client, &plain, Some("https://example.test/")).unwrap_err();
+    assert_eq!(err, "127.0.0.1 is not encrypted");
+    assert_eq!(server.connections.load(Ordering::SeqCst), 0);
+    // The person types the address: plain http is allowed (the shell shows the warning state).
+    let resp = get(&client, &plain, None).unwrap();
+    assert_eq!((resp.status, resp.url.scheme()), (200, "http"));
+    // That host's page may then load its own http resources.
+    let resp = get(&client, &format!("{plain}a.png"), Some(&plain)).unwrap();
+    assert_eq!(resp.status, 200);
+}
+
+#[test]
+fn the_engine_loads_pages_through_the_native_loader_with_and_without_javascript() {
+    static PAGES: Pages = &[
+        ("/", "text/html", "<!doctype html><title>Native</title><link rel=stylesheet href=/s.css><h1>Loaded natively</h1><p id=p>static text</p><script>document.getElementById('p').textContent = 'script ran, webdriver ' + navigator.webdriver</script>"),
+        ("/s.css", "text/css", "h1 { color: green }"),
+    ];
+    let server = serve(true, PAGES);
+    let url = format!("https://localhost:{}/", server.port);
+    let text = |javascript: bool| {
+        run(async {
+            let client = client(Policy::allow_private_for_tests());
+            let (mut engine, notify) = engine(&client);
+            engine.javascript = javascript;
+            engine.navigate_typed(&url);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let next = engine.tick(crate::clock::now());
+                let snap = engine.snapshot(2000);
+                let text = snap["text"].as_str().unwrap_or("").to_string();
+                if text.contains("Loaded natively") && !crate::native::busy() && engine.take_frame().is_some() {
+                    assert!(client.log.borrow().iter().any(|e| e.url.ends_with("/s.css") && e.status == 200), "stylesheet fetched");
+                    return text;
+                }
+                assert!(Instant::now() < deadline, "the page did not load: {text}");
+                let wait = if next < 0.0 { 50.0 } else { next.min(50.0) };
+                let _ = tokio::time::timeout(Duration::from_micros((wait * 1000.0) as u64), notify.notified()).await;
+            }
+        })
+    };
+    assert!(text(true).contains("script ran, webdriver true"));
+    let without = text(false);
+    assert!(without.contains("static text") && !without.contains("script ran"), "{without}");
+}
+
+#[test]
+fn reloading_a_refused_http_address_does_not_send_plain_http() {
+    let plain = serve(false, &[("/", "text/html", "plain page")]);
+    let target = format!("http://127.0.0.1:{}/", plain.port);
+    let site = serve(true, leak(vec![("/", "text/html", format!("<script>location = '{target}'</script>"))]));
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&format!("https://localhost:{}/", site.port));
+        // The page's plain http navigation is refused, and the error page keeps its address.
+        settle(&mut engine, &notify, |e| page_url(e) == target).await;
+        engine.reload();
+        settle(&mut engine, &notify, |_| true).await;
+        assert_eq!(page_url(&engine), target);
+        assert_eq!(plain.connections.load(Ordering::SeqCst), 0, "nothing may reach the plain server");
+        assert!(client.insecure_origins.borrow().is_empty());
+    });
+}
+
+#[test]
+fn reloading_after_a_failed_upgrade_asks_for_https_again() {
+    // http://127.0.0.1/ is upgraded to https on port 443, where nothing answers. The error page
+    // shows the address that was tried, and its reload asks for https again.
+    let site = serve(true, &[("/", "text/html", "<script>location = 'http://127.0.0.1/'</script>")]);
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&format!("https://localhost:{}/", site.port));
+        settle(&mut engine, &notify, |e| page_url(e) == "https://127.0.0.1/").await;
+        engine.reload();
+        settle(&mut engine, &notify, |_| true).await;
+        let asked: Vec<String> = client.log.borrow().iter().map(|e| e.url.clone()).filter(|u| u.contains("127.0.0.1")).collect();
+        assert_eq!(asked, vec!["https://127.0.0.1/", "https://127.0.0.1/"]);
+        assert!(client.insecure_origins.borrow().is_empty());
+    });
+}
+
+#[test]
+fn history_traversal_to_a_refused_http_address_does_not_send_plain_http() {
+    let plain = serve(false, &[("/", "text/html", "plain page")]);
+    let target = format!("http://127.0.0.1:{}/", plain.port);
+    let first_visit = format!("<script>if (!sessionStorage.seen) {{ sessionStorage.seen = 1; location = '{target}' }}</script><p>page a");
+    let site = serve(true, leak(vec![("/a", "text/html", first_visit)]));
+    let a = format!("https://localhost:{}/a", site.port);
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&a);
+        settle(&mut engine, &notify, |e| page_url(e) == target).await;
+        engine.back();
+        settle(&mut engine, &notify, |e| page_url(e) == a).await;
+        engine.evaluate("history.forward()");
+        settle(&mut engine, &notify, |e| page_url(e) == target).await;
+        assert_eq!(plain.connections.load(Ordering::SeqCst), 0, "nothing may reach the plain server");
+        assert!(client.insecure_origins.borrow().is_empty());
+    });
+}
+
+#[test]
+fn page_script_cannot_tell_a_local_name_from_a_missing_one() {
+    run(async {
+        let client = client(Policy::public());
+        let (mut engine, notify) = engine(&client);
+        let script = "(async () => { const out = []; for (const u of ['https://localhost:8443/', 'https://missing.invalid/']) { const t = performance.now(); \
+            await fetch(u).catch(e => out.push(e.name + ' ' + e.message)); out.push(performance.now() - t); \
+            out.push(await import(u + 'm.js').then(() => 'loaded', e => e.message.replace(u, ''))) } document.title = JSON.stringify(out) })()";
+        engine.navigate_typed(&format!("data:text/html,<title>wait</title><script>{script}</script>"));
+        settle(&mut engine, &notify, |e| e.snapshot(100)["title"].as_str() != Some("wait")).await;
+        let title = engine.snapshot(100)["title"].as_str().unwrap_or("").to_string();
+        let out: Vec<serde_json::Value> = serde_json::from_str(&title).unwrap_or_else(|_| panic!("{title}"));
+        assert_eq!(out.len(), 6, "{title}");
+        assert_eq!((out[0].as_str(), out[2].as_str()), (Some("TypeError Failed to fetch"), Some("Failed to load module m.js")), "{title}");
+        assert_eq!((&out[0], &out[2]), (&out[3], &out[5]), "{title}");
+        // Both fail after one name lookup and no connection, with no slow path for either.
+        assert!(out[1].as_f64().unwrap() < 2000.0 && out[4].as_f64().unwrap() < 2000.0, "{title}");
+    });
+}
+
+#[test]
+fn a_typed_http_address_loads_and_reloads_over_plain_http() {
+    let plain = serve(false, &[("/", "text/html", "<title>Plain</title><p>plain page")]);
+    let target = format!("http://127.0.0.1:{}/", plain.port);
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&target);
+        settle(&mut engine, &notify, |e| page_url(e) == target && e.snapshot(100)["title"] == "Plain").await;
+        engine.reload();
+        settle(&mut engine, &notify, |e| e.snapshot(100)["title"] == "Plain").await;
+        assert_eq!(plain.connections.load(Ordering::SeqCst), 2);
+        assert!(client.insecure_origins.borrow().contains(target.trim_end_matches('/')));
+    });
+}
+
+#[test]
+fn a_page_cannot_go_back_to_a_typed_http_address_over_plain_http() {
+    let plain = serve(false, &[("/", "text/html", "<title>Plain</title><p>plain page")]);
+    let target = format!("http://127.0.0.1:{}/", plain.port);
+    let site = serve(true, &[("/b", "text/html", "<script>history.back()</script><p>page b")]);
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&target);
+        settle(&mut engine, &notify, |e| e.snapshot(100)["title"] == "Plain").await;
+        // An https page sends the tab back to that entry: refused, as for its links and forms.
+        engine.navigate_typed(&format!("https://localhost:{}/b", site.port));
+        settle(&mut engine, &notify, |e| page_url(e) == target).await;
+        assert_eq!(plain.connections.load(Ordering::SeqCst), 1, "the page's traversal must not reach the plain server");
+        // The person reloading it still may.
+        engine.reload();
+        settle(&mut engine, &notify, |e| e.snapshot(100)["title"] == "Plain").await;
+        assert_eq!(plain.connections.load(Ordering::SeqCst), 2);
+    });
+}

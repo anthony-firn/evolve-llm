@@ -1,0 +1,428 @@
+//! The window: winit for input, softbuffer to show CPU frames, the address strip on top and the
+//! engine thread's latest frame below it.
+
+use crate::chrome::{self, Action, Chrome};
+use crate::session::{self, Cmd, Frame, Options, Ui, UiEvent};
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tokio::sync::mpsc::UnboundedSender;
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+use winit::window::{CursorIcon, Window, WindowId};
+
+type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
+
+struct App {
+    tx: UnboundedSender<Cmd>,
+    frame: Arc<Mutex<Frame>>,
+    size: (u32, u32),
+    window: Option<Rc<Window>>,
+    surface: Option<Surface>,
+    _context: Option<softbuffer::Context<Rc<Window>>>,
+    chrome: Chrome,
+    mods: ModifiersState,
+    cursor: PhysicalPosition<f64>,
+    buttons: u32,
+    in_page: bool,
+    dragging: bool,
+    page_ime: bool,
+    settled: bool,
+    screenshot: Option<PathBuf>,
+    verbose: bool,
+}
+
+/// Open the window and run until it closes. `screenshot`: save the window's pixels once the page
+/// settles, then quit (a short smoke test).
+pub fn run(opts: Options, screenshot: Option<PathBuf>) -> Result<(), String> {
+    let event_loop = EventLoop::<UiEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    let frame = Arc::new(Mutex::new(Frame::default()));
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let ui = Ui { proxy: event_loop.create_proxy(), frame: frame.clone() };
+    let (size, verbose, has_url) = ((opts.width, opts.height), opts.verbose, opts.url.is_some());
+    let engine = session::spawn(opts, rx, Some(ui));
+    let mut chrome = Chrome::new(session::fonts(&["LiberationSans-Regular", "DejaVuSans"]), chrome::system_dark());
+    if !has_url {
+        chrome.focus();
+    }
+    let mut app = App {
+        tx,
+        frame,
+        size,
+        window: None,
+        surface: None,
+        _context: None,
+        chrome,
+        mods: ModifiersState::empty(),
+        cursor: PhysicalPosition::new(0.0, 0.0),
+        buttons: 0,
+        in_page: false,
+        dragging: false,
+        page_ime: false,
+        settled: false,
+        screenshot,
+        verbose,
+    };
+    let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
+    drop(app);
+    let _ = engine.join();
+    result
+}
+
+impl ApplicationHandler<UiEvent> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let height = self.size.1 as f64 + chrome::HEIGHT;
+        let attrs = Window::default_attributes().with_title("Evolve").with_inner_size(LogicalSize::new(self.size.0 as f64, height));
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Rc::new(w),
+            Err(e) => {
+                eprintln!("error window {e}");
+                return event_loop.exit();
+            }
+        };
+        let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
+        self.surface = Some(softbuffer::Surface::new(&context, window.clone()).expect("softbuffer surface"));
+        self._context = Some(context);
+        window.set_ime_allowed(self.chrome.focused());
+        self.window = Some(window);
+        self.resize();
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, event: UiEvent) {
+        let Some(window) = self.window.clone() else { return };
+        match event {
+            UiEvent::Frame => window.request_redraw(),
+            UiEvent::Settled => {
+                self.settled = true;
+                window.request_redraw();
+            }
+            UiEvent::Engine(event) => self.engine_event(&window, event),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(window) = self.window.clone() else { return };
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.resize();
+                window.request_redraw();
+            }
+            WindowEvent::RedrawRequested => self.present(event_loop),
+            WindowEvent::Focused(true) => {
+                let dark = chrome::system_dark();
+                if dark != self.chrome.dark {
+                    self.chrome.dark = dark;
+                    self.chrome.changed();
+                    window.request_redraw();
+                }
+            }
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::CursorMoved { position, .. } => self.pointer_moved(&window, position),
+            WindowEvent::CursorLeft { .. } => {
+                if self.in_page && !self.dragging {
+                    self.in_page = false;
+                    self.send(Cmd::Pointer { kind: "leave", x: 0.0, y: 0.0, button: 0, buttons: 0, mods: self.mod_bits() });
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => self.mouse(&window, state, button),
+            WindowEvent::MouseWheel { delta, .. } => self.wheel(&window, delta),
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => self.key(event_loop, &window, event),
+            WindowEvent::Ime(ime) => match ime {
+                Ime::Commit(text) if self.chrome.focused() => {
+                    self.chrome.insert(&text);
+                    window.request_redraw();
+                }
+                Ime::Commit(text) => self.send(Cmd::Text(text)),
+                Ime::Preedit(text, _) if !self.chrome.focused() => self.send(Cmd::Preedit(text)),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+impl App {
+    fn send(&self, cmd: Cmd) {
+        let _ = self.tx.send(cmd);
+    }
+
+    fn scale(&self) -> f64 {
+        self.window.as_ref().map(|w| w.scale_factor()).unwrap_or(1.0)
+    }
+
+    fn chrome_px(&self) -> f64 {
+        Chrome::height_px(self.scale()) as f64
+    }
+
+    fn mod_bits(&self) -> u32 {
+        let m = self.mods;
+        (m.shift_key() as u32) | (m.control_key() as u32) << 1 | (m.alt_key() as u32) << 2 | (m.super_key() as u32) << 3
+    }
+
+    /// The pointer in page CSS pixels, or None over the address strip (unless dragging).
+    fn page_point(&self) -> Option<(f32, f32)> {
+        let (s, top) = (self.scale(), self.chrome_px());
+        if self.cursor.y < top && !self.dragging {
+            return None;
+        }
+        Some(((self.cursor.x / s) as f32, ((self.cursor.y - top).max(0.0) / s) as f32))
+    }
+
+    fn resize(&mut self) {
+        let Some(window) = &self.window else { return };
+        let size = window.inner_size();
+        let scale = window.scale_factor();
+        let top = Chrome::height_px(scale);
+        let width = ((size.width as f64 / scale).round() as u32).max(1);
+        let height = ((size.height.saturating_sub(top) as f64 / scale).round() as u32).max(1);
+        self.send(Cmd::Resize { width, height, dpr: scale as f32 });
+        self.chrome.changed();
+    }
+
+    fn engine_event(&mut self, window: &Window, event: evolve_browser::host::OutEvent) {
+        use evolve_browser::host::OutEvent;
+        match event {
+            OutEvent::Title { title } => window.set_title(if title.is_empty() { "Evolve" } else { &title }),
+            OutEvent::Url { url, .. } => {
+                self.chrome.set_url(&url);
+                window.request_redraw();
+            }
+            OutEvent::Loading { loading, .. } => {
+                self.chrome.loading = loading;
+                self.chrome.changed();
+                window.request_redraw();
+            }
+            OutEvent::Cursor { cursor } if self.in_page => window.set_cursor(CursorIcon::from_str(&cursor).unwrap_or_default()),
+            OutEvent::Ime { enabled, x, y, w, h } => {
+                self.page_ime = enabled;
+                if !self.chrome.focused() {
+                    window.set_ime_allowed(enabled);
+                    if enabled {
+                        let s = self.scale();
+                        let top = self.chrome_px();
+                        window.set_ime_cursor_area(PhysicalPosition::new(x as f64 * s, y as f64 * s + top), PhysicalSize::new(w as f64 * s, h as f64 * s));
+                    }
+                }
+            }
+            OutEvent::Error { text } => eprintln!("error {text}"),
+            OutEvent::Dialog { kind, text } => eprintln!("dialog {kind} {text}"),
+            OutEvent::Console { level, text } if self.verbose || level == "error" => eprintln!("console {level} {text}"),
+            _ => {}
+        }
+    }
+
+    fn pointer_moved(&mut self, window: &Window, position: PhysicalPosition<f64>) {
+        self.cursor = position;
+        match self.page_point() {
+            Some((x, y)) => {
+                self.in_page = true;
+                self.send(Cmd::Pointer { kind: "move", x, y, button: 0, buttons: self.buttons, mods: self.mod_bits() });
+            }
+            None => {
+                if self.in_page {
+                    self.in_page = false;
+                    self.send(Cmd::Pointer { kind: "leave", x: 0.0, y: 0.0, button: 0, buttons: 0, mods: self.mod_bits() });
+                }
+                window.set_cursor(CursorIcon::Text);
+            }
+        }
+    }
+
+    fn mouse(&mut self, window: &Window, state: ElementState, button: MouseButton) {
+        let (bit, index) = match button {
+            MouseButton::Left => (1, 0),
+            MouseButton::Right => (2, 2),
+            MouseButton::Middle => (4, 1),
+            MouseButton::Back => (8, 3),
+            MouseButton::Forward => (16, 4),
+            MouseButton::Other(_) => return,
+        };
+        let pressed = state == ElementState::Pressed;
+        match button {
+            MouseButton::Back if pressed => return self.send(Cmd::Back),
+            MouseButton::Forward if pressed => return self.send(Cmd::Forward),
+            MouseButton::Back | MouseButton::Forward => return,
+            _ => {}
+        }
+        match self.page_point() {
+            Some((x, y)) => {
+                if pressed {
+                    self.buttons |= bit;
+                    self.dragging = true;
+                    if self.chrome.focused() {
+                        self.chrome.blur();
+                        window.set_ime_allowed(self.page_ime);
+                        window.request_redraw();
+                    }
+                } else {
+                    self.buttons &= !bit;
+                    self.dragging = self.buttons != 0;
+                }
+                let kind = if pressed { "down" } else { "up" };
+                self.send(Cmd::Pointer { kind, x, y, button: index, buttons: self.buttons, mods: self.mod_bits() });
+            }
+            None if pressed && button == MouseButton::Left => {
+                self.chrome.click(self.cursor.x, self.scale());
+                window.set_ime_allowed(true);
+                window.request_redraw();
+            }
+            None => {}
+        }
+    }
+
+    fn wheel(&mut self, window: &Window, delta: MouseScrollDelta) {
+        let _ = window;
+        let Some((x, y)) = self.page_point() else { return };
+        let mods = self.mod_bits();
+        // winit's positive deltas move the content down; the DOM's positive deltaY scrolls down.
+        let cmd = match delta {
+            MouseScrollDelta::LineDelta(dx, dy) => Cmd::Wheel { x, y, dx: -dx as f64, dy: -dy as f64, mode: 1, mods },
+            MouseScrollDelta::PixelDelta(p) => {
+                let s = self.scale();
+                Cmd::Wheel { x, y, dx: -p.x / s, dy: -p.y / s, mode: 0, mods }
+            }
+        };
+        self.send(cmd);
+    }
+
+    fn key(&mut self, event_loop: &ActiveEventLoop, window: &Window, event: KeyEvent) {
+        let pressed = event.state == ElementState::Pressed;
+        let (ctrl, alt, logo) = (self.mods.control_key(), self.mods.alt_key(), self.mods.super_key());
+        let name = dom_key(&event.logical_key);
+        if pressed {
+            match (name.as_str(), ctrl, alt) {
+                ("l", true, false) | ("F6", _, _) | ("d", false, true) => {
+                    self.chrome.focus();
+                    window.set_ime_allowed(true);
+                    return window.request_redraw();
+                }
+                ("ArrowLeft", false, true) => return self.send(Cmd::Back),
+                ("ArrowRight", false, true) => return self.send(Cmd::Forward),
+                ("F5", _, _) | ("r", true, false) => return self.send(Cmd::Reload),
+                ("q" | "w", true, false) => return event_loop.exit(),
+                _ => {}
+            }
+        }
+        let text = event.text.as_ref().map(|t| t.to_string()).filter(|t| pressed && !ctrl && !alt && !logo && !t.chars().any(char::is_control));
+        if self.chrome.focused() {
+            if pressed {
+                match self.chrome.key(&name, ctrl) {
+                    Action::Go(url) => self.send(Cmd::Navigate(url)),
+                    Action::Reload => self.send(Cmd::Reload),
+                    Action::None => {}
+                }
+                if !self.chrome.focused() {
+                    window.set_ime_allowed(self.page_ime);
+                }
+                if let Some(text) = text {
+                    self.chrome.insert(&text);
+                }
+                window.request_redraw();
+            }
+            return;
+        }
+        let kind = if pressed { "down" } else { "up" };
+        self.send(Cmd::Key { kind, key: name, code: dom_code(event.physical_key), mods: self.mod_bits(), repeat: event.repeat });
+        if let Some(text) = text {
+            self.send(Cmd::Text(text));
+        }
+    }
+
+    /// Show the address strip and the latest page frame; log how long it took.
+    fn present(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(window), Some(surface)) = (self.window.clone(), self.surface.as_mut()) else { return };
+        let started = Instant::now();
+        let size = window.inner_size();
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
+        if surface.resize(nw, nh).is_err() {
+            return;
+        }
+        let (w, h) = (size.width as usize, size.height as usize);
+        let scale = window.scale_factor();
+        let top = (Chrome::height_px(scale) as usize).min(h);
+        let bg = self.chrome.background();
+        let strip = self.chrome.pixels(size.width, scale);
+        let Ok(mut buf) = surface.buffer_mut() else { return };
+        for (dst, src) in buf[..w * top].iter_mut().zip(strip.chunks_exact(4)) {
+            *dst = (src[0] as u32) << 16 | (src[1] as u32) << 8 | src[2] as u32;
+        }
+        {
+            let f = self.frame.lock().unwrap();
+            let (fw, fh) = (f.width as usize, f.height as usize);
+            for y in 0..h - top {
+                let row = &mut buf[(top + y) * w..(top + y + 1) * w];
+                if y < fh && fw > 0 {
+                    let n = w.min(fw);
+                    row[..n].copy_from_slice(&f.pixels[y * fw..y * fw + n]);
+                    row[n..].fill(bg);
+                } else {
+                    row.fill(bg);
+                }
+            }
+        }
+        let mut quit = false;
+        if self.settled {
+            if let Some(path) = self.screenshot.take() {
+                let rgba: Vec<u8> = buf.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+                match session::write_png(&path, size.width, size.height, &rgba) {
+                    Ok(()) => eprintln!("screenshot {}", path.display()),
+                    Err(e) => eprintln!("error screenshot {e}"),
+                }
+                quit = true;
+            }
+        }
+        let _ = buf.present();
+        eprintln!("present {w}x{h} {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+        if quit {
+            event_loop.exit();
+        }
+    }
+}
+
+/// The DOM `key` value. winit's named keys use the DOM names, except Space and Super.
+fn dom_key(key: &Key) -> String {
+    match key {
+        Key::Character(s) => s.to_string(),
+        Key::Named(NamedKey::Space) => " ".into(),
+        Key::Named(NamedKey::Super) => "Meta".into(),
+        Key::Named(named) => format!("{named:?}"),
+        Key::Dead(_) => "Dead".into(),
+        _ => "Unidentified".into(),
+    }
+}
+
+/// The DOM `code` value. winit's key codes use the DOM names, except the Super keys.
+fn dom_code(code: PhysicalKey) -> String {
+    match code {
+        PhysicalKey::Code(c) => format!("{c:?}").replace("Super", "Meta"),
+        PhysicalKey::Unidentified(_) => "Unidentified".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::keyboard::KeyCode;
+
+    #[test]
+    fn keys_map_to_dom_names() {
+        assert_eq!(dom_key(&Key::Character("a".into())), "a");
+        assert_eq!(dom_key(&Key::Named(NamedKey::Space)), " ");
+        for (named, dom) in [(NamedKey::Enter, "Enter"), (NamedKey::Backspace, "Backspace"), (NamedKey::ArrowLeft, "ArrowLeft"), (NamedKey::Tab, "Tab"), (NamedKey::Escape, "Escape"), (NamedKey::Super, "Meta"), (NamedKey::PageDown, "PageDown")] {
+            assert_eq!(dom_key(&Key::Named(named)), dom);
+        }
+        for (code, dom) in [(KeyCode::KeyA, "KeyA"), (KeyCode::Digit1, "Digit1"), (KeyCode::Enter, "Enter"), (KeyCode::SuperLeft, "MetaLeft"), (KeyCode::ArrowUp, "ArrowUp"), (KeyCode::Space, "Space")] {
+            assert_eq!(dom_code(PhysicalKey::Code(code)), dom);
+        }
+    }
+}

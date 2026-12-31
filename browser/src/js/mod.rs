@@ -228,7 +228,11 @@ impl ModuleLoader for PageModules {
         let resp = rx
             .await
             .map_err(|_| boa_engine::JsNativeError::error().with_message("Module load cancelled"))?
-            .map_err(|e| boa_engine::JsNativeError::typ().with_message(format!("Failed to load module {url}: {e}")))?;
+            .map_err(|e| {
+                // Pages learn only that it failed: route errors would tell them about local names.
+                host::emit(host::OutEvent::Console { level: "error".into(), text: format!("Failed to load module {url}: {e}") });
+                boa_engine::JsNativeError::typ().with_message(format!("Failed to load module {url}"))
+            })?;
         if !(200..300).contains(&resp.status) {
             return Err(boa_engine::JsNativeError::typ().with_message(format!("Failed to load module {url}: HTTP {}", resp.status)).into());
         }

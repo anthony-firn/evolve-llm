@@ -932,6 +932,7 @@ fn fetch(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
         redirect,
         dest: "empty",
         user_activated: false,
+        typed: false,
     };
     host::start_fetch(req, move |result| Task::JsFetch { page, id, result });
     Ok(JsValue::undefined())

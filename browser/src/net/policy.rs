@@ -147,6 +147,47 @@ pub fn exposed_headers(headers: &[(String, String)], cross_origin: bool) -> Vec<
         .collect()
 }
 
+/// HTTPS-only mode for one request hop. Plain http is allowed only
+/// - for an address the person typed with `http://` (`typed`), whose origin (scheme, host and
+///   port) then joins `exceptions` for the rest of the session,
+/// - for top-level navigations to such an origin that no page started (reload, back, forward), and
+/// - for requests and navigations (links, forms) that a page of that origin makes to the same
+///   origin.
+///
+/// Pages from other origins, which includes every https page, never get plain http. Other http
+/// requests are upgraded to https on the default port, and refused when they name a port.
+pub fn https_only(url: &mut Url, typed: bool, top_level: bool, initiator: Option<&Url>, exceptions: &mut std::collections::HashSet<String>) -> Result<(), String> {
+    if url.scheme() != "http" {
+        return Ok(());
+    }
+    let origin = url.origin().ascii_serialization();
+    if typed {
+        exceptions.insert(origin);
+        return Ok(());
+    }
+    let allowed_initiator = match initiator {
+        None => top_level,
+        Some(page) => page.origin() == url.origin(),
+    };
+    if exceptions.contains(&origin) && allowed_initiator {
+        return Ok(());
+    }
+    if url.port().is_none() && url.set_scheme("https").is_ok() {
+        return Ok(());
+    }
+    Err(format!("{} is not encrypted", url.host_str().unwrap_or_default()))
+}
+
+/// The Fetch standard's bad ports: services that browsers must not send HTTP to.
+pub fn bad_port(url: &Url) -> bool {
+    const BAD: &[u16] = &[
+        0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137,
+        139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049,
+        3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+    ];
+    url.port_or_known_default().is_some_and(|p| BAD.contains(&p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +243,44 @@ mod tests {
         assert!(forbidden_request_header("Cookie") && forbidden_request_header("sec-fetch-site") && !forbidden_request_header("X-Requested-With"));
         let exposed = exposed_headers(&h(&[("Content-Type", "a"), ("X-Secret", "b"), ("Set-Cookie", "c")]), true);
         assert_eq!(exposed, h(&[("Content-Type", "a")]));
+    }
+
+    #[test]
+    fn https_only_upgrades_page_requests_and_allows_typed_origins() {
+        let mut ex = std::collections::HashSet::new();
+        let check = |url: &str, typed: bool, top_level: bool, initiator: Option<&str>, ex: &mut std::collections::HashSet<String>| {
+            let mut url = u(url);
+            https_only(&mut url, typed, top_level, initiator.map(u).as_ref(), ex).map(|()| url.to_string())
+        };
+        let https_page = Some("https://example.com/");
+        assert_eq!(check("http://example.com/a?b", false, false, https_page, &mut ex), Ok("https://example.com/a?b".into()));
+        assert_eq!(check("http://example.com:8080/", false, true, None, &mut ex), Err("example.com is not encrypted".into()));
+        assert_eq!(check("https://example.com/", false, false, None, &mut ex), Ok("https://example.com/".into()));
+        // A typed http address stays http and its origin, port included, becomes an exception.
+        assert_eq!(check("http://NeverSSL.com:8080/", true, true, None, &mut ex), Ok("http://neverssl.com:8080/".into()));
+        assert!(ex.contains("http://neverssl.com:8080") && ex.len() == 1);
+        // Its links, reload and history entries are top-level navigations to that origin.
+        assert_eq!(check("http://neverssl.com:8080/next", false, true, Some("http://neverssl.com:8080/"), &mut ex), Ok("http://neverssl.com:8080/next".into()));
+        assert_eq!(check("http://neverssl.com:8080/", false, true, None, &mut ex), Ok("http://neverssl.com:8080/".into()));
+        // The page may load its own resources over http.
+        assert_eq!(check("http://neverssl.com:8080/a.png", false, false, Some("http://neverssl.com:8080/"), &mut ex), Ok("http://neverssl.com:8080/a.png".into()));
+        // An https page never gets plain http to the exception, not by a request, a link or a form.
+        assert_eq!(check("http://neverssl.com:8080/x", false, false, https_page, &mut ex), Err("neverssl.com is not encrypted".into()));
+        assert_eq!(check("http://neverssl.com:8080/", false, true, https_page, &mut ex), Err("neverssl.com is not encrypted".into()));
+        // Another port or host of the same name is not part of the exception.
+        assert_eq!(check("http://neverssl.com:25/", false, true, None, &mut ex), Err("neverssl.com is not encrypted".into()));
+        assert_eq!(check("http://neverssl.com/", false, true, None, &mut ex), Ok("https://neverssl.com/".into()));
+        assert_eq!(check("http://cdn.example.net/x.js", false, false, Some("http://neverssl.com:8080/"), &mut ex), Ok("https://cdn.example.net/x.js".into()));
+        assert_eq!(ex.len(), 1);
+    }
+
+    #[test]
+    fn the_fetch_standards_bad_ports_are_blocked() {
+        for url in ["http://a.test:25/", "https://a.test:22/", "http://a.test:6667/", "https://a.test:10080/", "http://a.test:0/"] {
+            assert!(bad_port(&u(url)), "{url}");
+        }
+        for url in ["http://a.test/", "https://a.test/", "https://a.test:8443/", "http://a.test:8080/", "data:text/plain,x"] {
+            assert!(!bad_port(&u(url)), "{url}");
+        }
     }
 }

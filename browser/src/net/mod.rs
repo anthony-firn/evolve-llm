@@ -1,11 +1,13 @@
-//! Networking: HTTP/1.1 over TLS over Tor or Wisp streams, with browser cookie and CORS rules.
+//! Networking: HTTP/1.1 over TLS over Tor or Wisp streams (WebAssembly) or direct TCP (native),
+//! with browser cookie and CORS rules.
 
+pub mod client;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod direct;
 pub mod http;
 pub mod policy;
 pub mod tls;
 pub mod wisp;
-#[cfg(target_arch = "wasm32")]
-pub mod client;
 #[cfg(target_arch = "wasm32")]
 pub mod tor;
 
@@ -50,6 +52,9 @@ pub struct FetchRequest {
     pub dest: &'static str,
     /// Whether a person's gesture started this navigation
     pub user_activated: bool,
+    /// The person typed this address (the address bar, or an agent opening it). Under HTTPS-only
+    /// nothing else may start plain http to a new origin.
+    pub typed: bool,
 }
 
 impl FetchRequest {
@@ -65,6 +70,7 @@ impl FetchRequest {
             redirect: Redirect::Follow,
             dest,
             user_activated: false,
+            typed: false,
         }
     }
 }

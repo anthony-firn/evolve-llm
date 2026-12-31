@@ -17,6 +17,10 @@ use url::Url;
 /// (tests) it is an in-memory site.
 pub trait Loader {
     fn fetch(&self, req: FetchRequest, done: Box<dyn FnOnce(Result<FetchResponse, String>)>);
+    /// The address the first hop of `req` really asks for (natively HTTPS-only may upgrade it).
+    fn first_url(&self, req: &FetchRequest) -> Url {
+        req.url.clone()
+    }
     fn script_cookies(&self, url: &Url) -> String;
     fn set_script_cookie(&self, url: &Url, value: &str);
 }

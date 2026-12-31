@@ -254,6 +254,56 @@ ask that a browser identify itself clearly and not use another browser's user-ag
 meets both. They also exclude embedded browsers and browsers with automation features, and this
 panel is both. The engine makes no attempt to pass any service's automated-traffic checks.
 
+## Native window (Linux, stage 1)
+
+`browser/native` (crate `evolve-browser-native`) runs the same engine as a native program: one
+window on Wayland (winit), frames painted on the CPU by the engine and shown with softbuffer, and
+an address strip drawn with the engine's own text and painter in the system's dark or light
+colours. There are no tabs yet. Keys: Ctrl+L or F6 for the address, Alt+Left and Alt+Right for
+back and forward, F5 or Ctrl+R to reload, Ctrl+W or Ctrl+Q to close. Only the person drives it:
+there is no Pi in this window, and `--dump-text` only reads the page. It identifies itself as the
+panel does ([above](#how-the-engine-identifies-itself)), `navigator.webdriver` included.
+
+**It is not yet for passwords or sign-ins.** It has no sandbox and no process isolation: pages run
+in this program with your user's rights, cookies stay in memory as plain values, and there is no
+mixed-content blocking beyond HTTPS-only, no HSTS, no certificate revocation and no post-quantum
+key exchange. Use it for reading.
+
+The network route is direct: TCP from this computer, the engine's rustls TLS (ring provider,
+Mozilla roots) and HTTP/1.1. Every connection resolves the host again and connects only to an
+address that passes the relay's policy (`browser/relay/src/policy.rs`) and is not one of this
+computer's own addresses, so pages cannot reach loopback, private, link-local or carrier-grade
+NAT addresses, also not through DNS rebinding. Other devices on the local network that have
+global IPv6 addresses, and the router's public address reached back through its own NAT, look
+public and are not refused; there only certificate validation keeps their content from pages.
+Ports on the Fetch standard's bad-port list (mail, SSH and the like) are refused. When a request fails, page scripts only learn "Failed to fetch";
+the reason goes to the shell's log and its own error page.
+
+HTTPS-only is on: plain `http://` requests are upgraded to `https://`, or refused when they name
+a port. A failed page shows the `https://` address when the request was upgraded, and the original
+address when it was refused. The one exception is an `http://` address the person types into the
+strip (pressing Enter on the address it already shows reloads instead). That origin (scheme, host
+and port) may then use plain http until the program ends, for the person's reload, back and
+forward, and for its own pages' requests, links, forms and history moves within the same origin.
+Pages from any other origin, which includes every https page, never get plain http, not even by a
+link, form or `history.back()` to that origin. The strip shows an amber frame with a warning mark
+while an `http://` page is open.
+
+```sh
+cd browser
+cargo build -p evolve-browser-native
+target/debug/evolve-browser-native https://en.wikipedia.org/wiki/WebAssembly
+target/debug/evolve-browser-native --headless https://news.ycombinator.com/ --dump-text   # agents
+target/debug/evolve-browser-native --help
+cargo test --workspace          # engine, shell and the native route's loopback tests (src/native_tests.rs)
+```
+
+Stderr gets one line per repaint with its time (style, layout and painting) and one per window
+present. `--headless` loads a page without a window; `--dump-text` then prints the agent text
+snapshot (`src/agent.rs`), `--screenshot` saves the engine's frame as PNG (exit status 1 when it has none) and `--no-js` runs
+pages without JavaScript. `browser/native/measure.py` compares memory with Firefox; the results
+are in `browser/native/MEMORY.md`.
+
 ## Limits
 
 - **JavaScript is interpreted.** Boa has no JIT, so script-heavy apps are slow and some large

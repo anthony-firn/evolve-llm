@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Browser: a native Linux window (stage 1)
+
+`browser/native` runs the engine in its own Wayland window with an address strip, a direct
+route to public addresses only and HTTPS-only. It has no sandbox yet and is not for passwords or
+sign-ins. See [docs/browser.md](docs/browser.md#native-window-linux-stage-1).
+
+Engine changes the web panel shares:
+
+- A wheel turn down scrolls down (it scrolled up), and agent scrolls go the way they ask.
+- Requests to the Fetch standard's bad ports (mail, SSH and the like) are refused.
+- A failed `fetch()` rejects with a bare "Failed to fetch", and a module that fails to load says
+  only "Failed to load module <url>". The reason goes to the console log, not to the page.
+- `history.back()`, `forward()` and `go(n)` from a page are sent as that page's navigation, with
+  its `Sec-Fetch-Site` and `Referer`, as links already were.
+
 ### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
 
 `evolve.http_fetch` now classifies every request to GitHub. Reads (GET, HEAD, GraphQL queries)

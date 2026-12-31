@@ -17,8 +17,8 @@ const MONO: &[&str] = &[
     "DejaVu Sans Mono", "Ubuntu Mono", "Lucida Console", "ui-monospace", "Liberation Mono", "Fira Code", "JetBrains Mono",
 ];
 
-/// Build a font context from `(file name, bytes)` pairs.
-pub fn font_context(files: &[(String, Arc<Vec<u8>>)]) -> FontContext {
+/// Build a font context from `(file name, bytes)` pairs (owned or static bytes).
+pub fn font_context<B: AsRef<[u8]> + Send + Sync + 'static>(files: &[(String, Arc<B>)]) -> FontContext {
     let mut collection = Collection::new(CollectionOptions { shared: false, system_fonts: false });
     let mut sans = None;
     let mut serif = None;

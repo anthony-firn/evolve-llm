@@ -1,18 +1,19 @@
 //! Parse with scripting enabled: <noscript> markup must stay inert when Boa runs scripts.
-//! Blitz's default parser uses scripting_enabled=false for its script-free applications.
+//! Blitz's default parser uses scripting_enabled=false for its script-free applications, and so
+//! does the engine when scripts are off, so `<noscript>` fallbacks show.
 
 use blitz_dom::{BaseDocument, Document, DocumentConfig, DocumentMutator, HtmlParserProvider, NodeId};
 use blitz_html::{DocumentHtmlParser, HtmlDocument};
 use html5ever::{tendril::TendrilSink, tree_builder::TreeBuilderOpts, ParseOpts};
 
-fn options() -> ParseOpts {
+fn options(scripting: bool) -> ParseOpts {
     ParseOpts {
-        tree_builder: TreeBuilderOpts { scripting_enabled: true, drop_doctype: true, ..Default::default() },
+        tree_builder: TreeBuilderOpts { scripting_enabled: scripting, drop_doctype: true, ..Default::default() },
         ..Default::default()
     }
 }
 
-pub fn document(html: &str, config: DocumentConfig) -> BaseDocument {
+pub fn document(html: &str, config: DocumentConfig, scripting: bool) -> BaseDocument {
     // Preserve Blitz's XML path for documents explicitly identifying themselves as XHTML.
     let root = html.trim_start_matches('\u{feff}').trim_start();
     let xhtml = root.starts_with("<?xml")
@@ -22,7 +23,7 @@ pub fn document(html: &str, config: DocumentConfig) -> BaseDocument {
     let mut doc = BaseDocument::new(config);
     {
         let mut mutr = doc.mutate();
-        html5ever::parse_document(DocumentHtmlParser::new(&mut mutr), options()).one(html);
+        html5ever::parse_document(DocumentHtmlParser::new(&mut mutr), options(scripting)).one(html);
     }
     doc
 }
@@ -30,11 +31,11 @@ pub fn document(html: &str, config: DocumentConfig) -> BaseDocument {
 pub struct ScriptHtmlProvider;
 impl HtmlParserProvider for ScriptHtmlProvider {
     fn parse_document(&self, html: &str, config: DocumentConfig) -> Box<dyn Document> {
-        Box::new(document(html, config))
+        Box::new(document(html, config, true))
     }
     fn parse_inner_html<'m, 'd>(&self, mutr: &'m mut DocumentMutator<'d>, element_id: NodeId, html: &str) {
         let document_id = mutr.doc.root_node().id;
-        html5ever::driver::parse_fragment_for_element(DocumentHtmlParser::new(mutr), options(), element_id, false, None).one(html);
+        html5ever::driver::parse_fragment_for_element(DocumentHtmlParser::new(mutr), options(true), element_id, false, None).one(html);
         let fragment = mutr.last_child_id(document_id).expect("HTML fragment root");
         let children = mutr.child_ids(fragment);
         mutr.append_children(element_id, &children);
