@@ -562,6 +562,7 @@ fn mac_text_keys_move_and_select_as_on_a_mac() {
         (line, &[][..], "ArrowLeft", alt | shift, "i:one two #", "i:one two thre#"),
         (line, start, "ArrowRight", alt, "i:one| two three", "i:o|ne two three"),
         (line, start, "ArrowRight", alt | shift, "i:# two three", "i:#ne two three"),
+        // Known difference: AppKit would leave the space ("| two three"), Parley deletes it too.
         (line, start, "Delete", alt, "i:|two three", "i:|ne two three"),
         (lines, &[][..], "ArrowLeft", meta, "t:one/two/|three four", "t:one/two/three fou|r"),
         (lines, &[][..], "ArrowLeft", meta | shift, "t:one/two/#", "t:one/two/three fou#"),
