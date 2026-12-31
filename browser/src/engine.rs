@@ -1429,7 +1429,30 @@ impl EventHandler for JsHandler<'_> {
         if text_key {
             event_state.prevent_default();
         }
+        if cfg!(target_os = "macos") && !event_state.is_cancelled() {
+            if let Some(command) = mac_key_binding(&event.data) {
+                event.data = DomEventData::AppleStandardKeybinding(command.into());
+            }
+        }
     }
+}
+
+/// On macOS Blitz deletes backwards only through Cocoa key binding commands (blitz-dom
+/// src/node/text.rs skips Backspace there), which a stock winit never sends and neither do our
+/// hosts. Scripts still see the keydown; when none cancels it, its default action becomes the
+/// command macOS binds to the key.
+fn mac_key_binding(data: &DomEventData) -> Option<&'static str> {
+    let DomEventData::KeyDown(k) = data else { return None };
+    if k.key != Key::Named(NamedKey::Backspace) {
+        return None;
+    }
+    Some(if k.modifiers.contains(Modifiers::META) {
+        "deleteToBeginningOfLine:"
+    } else if k.modifiers.contains(Modifiers::ALT) {
+        "deleteWordBackward:"
+    } else {
+        "deleteBackward:"
+    })
 }
 
 impl JsHandler<'_> {

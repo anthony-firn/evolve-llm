@@ -483,6 +483,61 @@ fn typing_inserts_each_character_once() {
 }
 
 #[test]
+fn editing_keys_follow_the_platform() {
+    // Blitz binds editing keys per platform: on macOS Cmd is the shortcut key, Option deletes
+    // words and Backspace works only as a Cocoa key binding command.
+    let mac = cfg!(target_os = "macos");
+    let (action, word) = if mac { (8, 4) } else { (2, 2) };
+    fn press(t: &mut Harness, key: &str, mods: u32) {
+        let code = if key.len() == 1 { format!("Key{}", key.to_uppercase()) } else { key.to_string() };
+        t.engine.key("down", key, &code, mods, false);
+        t.engine.key("up", key, &code, mods, false);
+    }
+    let value = |t: &mut Harness| t.eval("document.activeElement.id + ':' + document.activeElement.value");
+    let mut t = h();
+    t.site.add("https://a.test/", "text/html", "<style>input,button{display:block;width:300px;height:30px}</style><form><input id=i><input id=j><button>Go</button></form>
+      <script>window.inputs = 0; window.sent = 0; const i = document.getElementById('i'); i.addEventListener('input', () => inputs++); i.addEventListener('keydown', e => { if (window.block) e.preventDefault() });
+      document.forms[0].addEventListener('submit', e => { sent++; e.preventDefault() })</script>");
+    t.open("https://a.test/");
+    t.engine.pointer("down", 20.0, 15.0, 0, 1, 0);
+    t.engine.pointer("up", 20.0, 15.0, 0, 0, 0);
+    t.engine.ime_commit("one two three");
+    t.eval("inputs = 0");
+    press(&mut t, "Backspace", 0);
+    assert_eq!(value(&mut t), "\"i:one two thre\"");
+    press(&mut t, "ArrowLeft", 0);
+    press(&mut t, "ArrowLeft", 0);
+    press(&mut t, "Delete", 0);
+    assert_eq!(value(&mut t), "\"i:one two the\"");
+    press(&mut t, "Home", 0);
+    press(&mut t, "Delete", 0);
+    press(&mut t, "End", 0);
+    press(&mut t, "Backspace", word);
+    assert_eq!(value(&mut t), "\"i:ne two \"");
+    t.eval("block = true");
+    press(&mut t, "Backspace", 0);
+    t.eval("block = false");
+    assert_eq!(t.eval("document.getElementById('i').value + ':' + inputs"), "\"ne two :4\"", "a cancelled keydown must not edit");
+    press(&mut t, "a", action);
+    press(&mut t, "Backspace", 0);
+    assert_eq!(value(&mut t), "\"i:\"");
+    t.engine.ime_commit("cut me");
+    press(&mut t, "a", action);
+    press(&mut t, "x", action);
+    assert_eq!(value(&mut t), "\"i:\"");
+    if mac {
+        t.engine.ime_commit("one two");
+        press(&mut t, "Backspace", 8);
+        assert_eq!(value(&mut t), "\"i:\"", "Cmd+Backspace deletes to the line start");
+    }
+    press(&mut t, "Tab", 0);
+    t.engine.ime_commit("k");
+    assert_eq!(value(&mut t), "\"j:k\"");
+    press(&mut t, "Enter", 0);
+    assert_eq!(t.eval("sent"), "1");
+}
+
+#[test]
 fn import_meta_and_blob_scripts() {
     let mut t = h();
     t.site.add("https://a.test/app/", "text/html", r#"<script type=module src="/assets/main.js"></script>

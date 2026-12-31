@@ -23,6 +23,8 @@ Engine changes the web panel shares:
   twice, so a handler that sent a request sent it twice.
 - A link clicked while another page is still loading opens, as in other browsers. It was dropped
   when the earlier page arrived in the same moment.
+- Backspace deletes in text fields on macOS (it did nothing there), and Option+Backspace and
+  Cmd+Backspace delete a word and to the line start.
 
 ### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
 
