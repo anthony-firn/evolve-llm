@@ -538,6 +538,66 @@ fn editing_keys_follow_the_platform() {
 }
 
 #[test]
+fn mac_text_keys_move_and_select_as_on_a_mac() {
+    // macOS gets AppKit's standard key bindings. Elsewhere the same keys keep Blitz's meanings
+    // (Alt and Meta arrows move one character, Ctrl+A selects all), so this also checks those.
+    let mac = cfg!(target_os = "macos");
+    let action = if mac { 8 } else { 2 };
+    let (shift, ctrl, alt, meta) = (1, 2, 4, 8);
+    fn press(t: &mut Harness, key: &str, mods: u32) {
+        let code = if key.len() == 1 { format!("Key{}", key.to_uppercase()) } else { key.to_string() };
+        t.engine.key("down", key, &code, mods, false);
+        t.engine.key("up", key, &code, mods, false);
+    }
+    let mut t = h();
+    t.site.add("https://a.test/", "text/html", "<style>input,textarea{display:block;width:300px;height:30px}textarea{height:90px}</style><input id=i><textarea id=t></textarea>");
+    t.open("https://a.test/");
+    // Each case fills a field (the caret ends at the end), moves the caret, presses the key and
+    // types | or, with Shift, # over the selection. A / in the text is a line break.
+    let (line, lines) = ((15.0, "one two three"), (75.0, "one/two/three four"));
+    let (start, last_line, mid) = (&[("Home", action)][..], &[("Home", 0)][..], &[("Home", 0), ("ArrowUp", 0)][..]);
+    let cases = [
+        // (field, caret moves, key, modifiers, value on macOS, value elsewhere)
+        (line, &[][..], "ArrowLeft", alt, "i:one two |three", "i:one two thre|e"),
+        (line, &[][..], "ArrowLeft", alt | shift, "i:one two #", "i:one two thre#"),
+        (line, start, "ArrowRight", alt, "i:one| two three", "i:o|ne two three"),
+        (line, start, "ArrowRight", alt | shift, "i:# two three", "i:#ne two three"),
+        (line, start, "Delete", alt, "i:|two three", "i:|ne two three"),
+        (lines, &[][..], "ArrowLeft", meta, "t:one/two/|three four", "t:one/two/three fou|r"),
+        (lines, &[][..], "ArrowLeft", meta | shift, "t:one/two/#", "t:one/two/three fou#"),
+        (lines, last_line, "ArrowRight", meta, "t:one/two/three four|", "t:one/two/t|hree four"),
+        (lines, last_line, "ArrowRight", meta | shift, "t:one/two/#", "t:one/two/#hree four"),
+        (lines, last_line, "ArrowUp", meta, "t:|one/two/three four", "t:one/|two/three four"),
+        (lines, last_line, "ArrowUp", meta | shift, "t:#three four", "t:one/#three four"),
+        (lines, start, "ArrowDown", meta, "t:one/two/three four|", "t:one/|two/three four"),
+        (lines, start, "ArrowDown", meta | shift, "t:#", "t:#two/three four"),
+        (lines, &[][..], "a", ctrl, "t:one/two/|three four", "t:|"),
+        (lines, &[][..], "A", ctrl | shift, "t:one/two/#", "t:one/two/three four#"),
+        (lines, mid, "e", ctrl, "t:one/two|/three four", "t:one/|two/three four"),
+        (lines, mid, "E", ctrl | shift, "t:one/#/three four", "t:one/#two/three four"),
+        (lines, mid, "k", ctrl, "t:one/|/three four", "t:one/|two/three four"),
+    ];
+    let mut wrong = Vec::new();
+    for ((y, text), moves, key, mods, on_mac, elsewhere) in cases {
+        t.engine.pointer("down", 20.0, y, 0, 1, 0);
+        t.engine.pointer("up", 20.0, y, 0, 0, 0);
+        press(&mut t, "a", action);
+        t.engine.ime_commit(&text.replace('/', "\n"));
+        for &(k, m) in moves {
+            press(&mut t, k, m);
+        }
+        press(&mut t, key, mods);
+        t.engine.ime_commit(if mods & shift != 0 { "#" } else { "|" });
+        let got = t.eval("document.activeElement.id + ':' + document.activeElement.value.split('\\n').join('/')");
+        let want = format!("\"{}\"", if mac { on_mac } else { elsewhere });
+        if got != want {
+            wrong.push(format!("{key} with modifiers {mods}: {got}, expected {want}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn import_meta_and_blob_scripts() {
     let mut t = h();
     t.site.add("https://a.test/app/", "text/html", r#"<script type=module src="/assets/main.js"></script>

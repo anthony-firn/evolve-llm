@@ -306,11 +306,12 @@ impl App {
                     window.set_ime_allowed(true);
                     return window.request_redraw();
                 }
-                ("ArrowLeft", false, true) => return self.send(Cmd::Back),
-                ("ArrowRight", false, true) => return self.send(Cmd::Forward),
                 ("F5", _, _) | ("r", true, false) => return self.send(Cmd::Reload),
                 ("q" | "w", true, false) => return event_loop.exit(),
                 _ => {}
+            }
+            if let Some(cmd) = history_key(&name, ctrl, alt, logo) {
+                return self.send(cmd);
             }
         }
         let text = event.text.as_ref().map(|t| t.to_string()).filter(|t| pressed && !ctrl && !alt && !logo && !t.chars().any(char::is_control));
@@ -389,6 +390,21 @@ impl App {
     }
 }
 
+/// Back and forward: Alt+Left and Alt+Right, or on macOS, where Option+Left and Option+Right move
+/// by word in text, Cmd+[ and Cmd+] as in other Mac browsers.
+fn history_key(name: &str, ctrl: bool, alt: bool, logo: bool) -> Option<Cmd> {
+    let (held, back, forward) = if cfg!(target_os = "macos") { (logo && !alt, "[", "]") } else { (alt, "ArrowLeft", "ArrowRight") };
+    if ctrl || !held {
+        None
+    } else if name == back {
+        Some(Cmd::Back)
+    } else if name == forward {
+        Some(Cmd::Forward)
+    } else {
+        None
+    }
+}
+
 /// The DOM `key` value. winit's named keys use the DOM names, except Space and Super.
 fn dom_key(key: &Key) -> String {
     match key {
@@ -423,6 +439,21 @@ mod tests {
         }
         for (code, dom) in [(KeyCode::KeyA, "KeyA"), (KeyCode::Digit1, "Digit1"), (KeyCode::Enter, "Enter"), (KeyCode::SuperLeft, "MetaLeft"), (KeyCode::ArrowUp, "ArrowUp"), (KeyCode::Space, "Space")] {
             assert_eq!(dom_code(PhysicalKey::Code(code)), dom);
+        }
+    }
+
+    #[test]
+    fn option_arrows_reach_the_page_on_macos() {
+        let mac = cfg!(target_os = "macos");
+        let back = |name, ctrl, alt, logo| matches!(history_key(name, ctrl, alt, logo), Some(Cmd::Back));
+        let forward = |name, ctrl, alt, logo| matches!(history_key(name, ctrl, alt, logo), Some(Cmd::Forward));
+        assert_eq!(back("ArrowLeft", false, true, false), !mac);
+        assert_eq!(forward("ArrowRight", false, true, false), !mac);
+        assert_eq!(back("ArrowLeft", false, true, true), !mac, "Alt+Super+Left went back before");
+        assert_eq!(back("[", false, false, true), mac);
+        assert_eq!(forward("]", false, false, true), mac);
+        for (name, ctrl, alt, logo) in [("ArrowLeft", true, true, false), ("ArrowLeft", false, false, false), ("ArrowLeft", false, false, true), ("[", false, false, false), ("[", true, false, true), ("[", false, true, true), ("ArrowUp", false, true, false)] {
+            assert!(history_key(name, ctrl, alt, logo).is_none(), "{name} {ctrl} {alt} {logo}");
         }
     }
 }

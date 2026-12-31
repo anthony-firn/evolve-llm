@@ -1430,29 +1430,47 @@ impl EventHandler for JsHandler<'_> {
             event_state.prevent_default();
         }
         if cfg!(target_os = "macos") && !event_state.is_cancelled() {
-            if let Some(command) = mac_key_binding(&event.data) {
-                event.data = DomEventData::AppleStandardKeybinding(command.into());
+            if let Some(data) = mac_key_binding(&event.data) {
+                event.data = data;
             }
         }
     }
 }
 
-/// On macOS Blitz deletes backwards only through Cocoa key binding commands (blitz-dom
-/// src/node/text.rs skips Backspace there), which a stock winit never sends and neither do our
-/// hosts. Scripts still see the keydown; when none cancels it, its default action becomes the
-/// command macOS binds to the key.
-fn mac_key_binding(data: &DomEventData) -> Option<&'static str> {
+/// On macOS Blitz expects the Mac text keys as Cocoa key binding commands (blitz-dom
+/// src/node/text.rs skips Backspace there and reads the other keys as on Linux with Cmd for
+/// Ctrl), which a stock winit never sends and neither do our hosts. Scripts still see the keydown;
+/// when none cancels it, its default action becomes the command AppKit's standard key bindings
+/// give the key. Keys left alone already work: plain and Shift arrows, Home, End, Delete and
+/// Cmd+A, C, X and V.
+fn mac_key_binding(data: &DomEventData) -> Option<DomEventData> {
     let DomEventData::KeyDown(k) = data else { return None };
-    if k.key != Key::Named(NamedKey::Backspace) {
-        return None;
-    }
-    Some(if k.modifiers.contains(Modifiers::META) {
-        "deleteToBeginningOfLine:"
-    } else if k.modifiers.contains(Modifiers::ALT) {
-        "deleteWordBackward:"
-    } else {
-        "deleteBackward:"
-    })
+    let held = |m: Modifiers| k.modifiers.contains(m);
+    let (cmd, option, ctrl, shift) = (held(Modifiers::META), held(Modifiers::ALT), held(Modifiers::CONTROL), held(Modifiers::SHIFT));
+    let extend = |command: &'static str, extending: &'static str| if shift { extending } else { command };
+    let command = match &k.key {
+        Key::Named(NamedKey::Backspace) if cmd => "deleteToBeginningOfLine:",
+        Key::Named(NamedKey::Backspace) if option => "deleteWordBackward:",
+        Key::Named(NamedKey::Backspace) => "deleteBackward:",
+        Key::Named(NamedKey::Delete) if option => "deleteWordForward:",
+        // AppKit binds Cmd+Left to moveToLeftEndOfLine:, which Blitz takes to the start of the text.
+        Key::Named(NamedKey::ArrowLeft) if cmd => extend("moveToBeginningOfLine:", "moveToBeginningOfLineAndModifySelection:"),
+        Key::Named(NamedKey::ArrowRight) if cmd => extend("moveToEndOfLine:", "moveToEndOfLineAndModifySelection:"),
+        Key::Named(NamedKey::ArrowLeft) if option => extend("moveWordLeft:", "moveWordLeftAndModifySelection:"),
+        Key::Named(NamedKey::ArrowRight) if option => extend("moveWordRight:", "moveWordRightAndModifySelection:"),
+        Key::Named(NamedKey::ArrowUp) if cmd => extend("moveToBeginningOfDocument:", "moveToBeginningOfDocumentAndModifySelection:"),
+        // Blitz's moveToEndOfDocumentAndModifySelection: drops the selection; its Cmd+Shift+End keeps it.
+        Key::Named(NamedKey::ArrowDown) if cmd && shift => return Some(DomEventData::KeyDown(BlitzKeyEvent { key: Key::Named(NamedKey::End), ..k.clone() })),
+        Key::Named(NamedKey::ArrowDown) if cmd => "moveToEndOfDocument:",
+        Key::Character(c) if ctrl && !cmd && !option => match c.to_lowercase().as_str() {
+            "a" => extend("moveToBeginningOfParagraph:", "moveToBeginningOfParagraphAndModifySelection:"),
+            "e" => extend("moveToEndOfParagraph:", "moveToEndOfParagraphAndModifySelection:"),
+            "k" if !shift => "deleteToEndOfParagraph:",
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(DomEventData::AppleStandardKeybinding(command.into()))
 }
 
 impl JsHandler<'_> {

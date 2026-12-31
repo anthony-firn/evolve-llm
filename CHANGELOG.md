@@ -26,6 +26,12 @@ Engine changes the web panel shares:
 - In the native macOS build, Backspace deletes in text fields (it did nothing there), and
   Option+Backspace and Cmd+Backspace delete a word and to the line start. The web panel is
   unchanged.
+- In the native macOS build, text fields take the other standard Mac editing keys too. Option+Left
+  and Option+Right move by word, Cmd+Left and Cmd+Right to the line start and end, Cmd+Up and
+  Cmd+Down to the start and end of the text, and Shift with any of them selects. Ctrl+A and Ctrl+E
+  move to the line start and end, Ctrl+K deletes to the line end and Option+Delete deletes the next
+  word. Back and forward are Cmd+[ and Cmd+] there, so Option+Left and Option+Right reach the page.
+  The web panel is unchanged.
 
 ### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
 
