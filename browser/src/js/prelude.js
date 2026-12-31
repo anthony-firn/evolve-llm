@@ -1572,7 +1572,7 @@
   }
   class AbortController {
     constructor() { this.signal = new AbortSignal(); }
-    abort(reason) { const s = this.signal; if (s.aborted) return; s.aborted = true; s.reason = reason === undefined ? new DOMException('signal is aborted without reason', 'AbortError') : reason; const e = new Event('abort'); if (s.onabort) call(s.onabort, s, [e]); s.dispatchEvent(e); }
+    abort(reason) { const s = this.signal; if (s.aborted) return; s.aborted = true; s.reason = reason === undefined ? new DOMException('signal is aborted without reason', 'AbortError') : reason; const e = new Event('abort'); s.dispatchEvent(e); }
   }
   class XMLHttpRequest extends EventTarget {
     constructor() { super(); this.readyState = 0; this.status = 0; this.statusText = ''; this.responseText = ''; this.response = ''; this.responseType = ''; this.responseURL = ''; this.responseXML = null; this.timeout = 0; this.withCredentials = false; this._headers = []; this.upload = new EventTarget(); }
@@ -1582,7 +1582,7 @@
     getResponseHeader(k) { if (!this._resp) return null; return this._resp.get(k); }
     getAllResponseHeaders() { if (!this._resp) return ''; let s = ''; this._resp.forEach((v, k) => { s += k + ': ' + v + '\r\n'; }); return s; }
     _set(s) { this.readyState = s; this._fire('readystatechange'); }
-    _fire(t, init) { const e = t === 'readystatechange' ? new Event(t) : new ProgressEvent(t, init || {}); const h = this['on' + t]; if (h) call(h, this, [e]); this.dispatchEvent(e); }
+    _fire(t, init) { const e = t === 'readystatechange' ? new Event(t) : new ProgressEvent(t, init || {}); this.dispatchEvent(e); }
     send(body = null) {
       if (this.readyState !== 1) throw new DOMException("Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.", 'InvalidStateError');
       if (!this._async) H.log('warn', 'Synchronous XMLHttpRequest is not supported; it will complete asynchronously.');
@@ -1616,7 +1616,7 @@
   }
   define(XMLHttpRequest, { UNSENT: 0, OPENED: 1, HEADERS_RECEIVED: 2, LOADING: 3, DONE: 4 });
   class WebSocket extends EventTarget {
-    constructor(url) { super(); this.url = String(url); this.readyState = 3; this.bufferedAmount = 0; this.protocol = ''; this.extensions = ''; this.binaryType = 'blob'; setTimeout(() => { const e = new Event('error'); if (this.onerror) call(this.onerror, this, [e]); this.dispatchEvent(e); const c = new CloseEvent('close', { code: 1006 }); if (this.onclose) call(this.onclose, this, [c]); this.dispatchEvent(c); }, 0); }
+    constructor(url) { super(); this.url = String(url); this.readyState = 3; this.bufferedAmount = 0; this.protocol = ''; this.extensions = ''; this.binaryType = 'blob'; setTimeout(() => { const e = new Event('error'); this.dispatchEvent(e); const c = new CloseEvent('close', { code: 1006 }); this.dispatchEvent(c); }, 0); }
     send() { throw new DOMException('WebSocket is not supported in this browser yet', 'InvalidStateError'); } close() {}
   }
   define(WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
@@ -1624,7 +1624,7 @@
   class EventSource extends EventTarget { constructor(url) { super(); this.url = String(url); this.readyState = 2; this.withCredentials = false; } close() {} }
   class BroadcastChannel extends EventTarget { constructor(name) { super(); this.name = name; } postMessage() {} close() {} }
   class MessageChannel { constructor() { this.port1 = new MessagePort(); this.port2 = new MessagePort(); this.port1._other = this.port2; this.port2._other = this.port1; } }
-  class MessagePort extends EventTarget { postMessage(data) { const o = this._other; setTimeout(() => { const e = new MessageEvent('message', { data }); if (o.onmessage) call(o.onmessage, o, [e]); o.dispatchEvent(e); }, 0); } start() {} close() {} }
+  class MessagePort extends EventTarget { postMessage(data) { const o = this._other; setTimeout(() => { const e = new MessageEvent('message', { data }); o.dispatchEvent(e); }, 0); } start() {} close() {} }
   class Worker extends EventTarget { constructor() { super(); throw new DOMException('Web Workers are not supported in this browser yet', 'NotSupportedError'); } }
 
   // ---------------------------------------------------------------- Storage
@@ -1964,7 +1964,7 @@
       if (type === 'popstate') historyState = opts.state === undefined ? null : opts.state;
       const e = new cls(type, opts); e._trusted = true; dispatchTo(G, e);
     },
-    resized() { for (const m of mqls) { const e = new Event('change'); e.matches = m.matches; e.media = m.media; if (m.onchange) call(m.onchange, m, [e]); m.dispatchEvent(e); } evolve.winEvent('resize'); },
+    resized() { for (const m of mqls) { const e = new Event('change'); e.matches = m.matches; e.media = m.media; m.dispatchEvent(e); } evolve.winEvent('resize'); },
     historyLength(n) { historyLength = n; },
     rejection(reason) { const e = new PromiseRejectionEvent('unhandledrejection', { reason, cancelable: true }); dispatchTo(G, e); },
     upgrade() { if (customDefs.size && document.documentElement) upgradeTree(document.documentElement); },

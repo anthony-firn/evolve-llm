@@ -266,6 +266,30 @@ fn fetch_and_xhr_with_cors_rules() {
 }
 
 #[test]
+fn event_handler_properties_run_once_per_event() {
+    let mut t = h();
+    t.site.add("https://a.test/", "text/html", "<p>hi</p>");
+    t.site.add("https://a.test/data.json", "application/json", "{}");
+    t.open("https://a.test/");
+    t.eval(
+        "window.n = {}; const count = k => () => { n[k] = (n[k] || 0) + 1 }; \
+         const q = new XMLHttpRequest(); q.open('GET', '/data.json'); \
+         for (const e of ['readystatechange', 'loadstart', 'progress', 'load', 'loadend']) q['on' + e] = count('xhr ' + e); q.send(); \
+         const ws = new WebSocket('wss://a.test/'); ws.onerror = count('ws error'); ws.onclose = count('ws close'); \
+         const a = new AbortController(); a.signal.onabort = count('abort'); a.abort(); \
+         const c = new MessageChannel(); c.port2.onmessage = count('message'); c.port1.postMessage(1); \
+         matchMedia('(min-width: 600px)').onchange = count('change')",
+    );
+    t.engine.resize(500, 600, 1.0);
+    t.settle();
+    // readystatechange fires for HEADERS_RECEIVED, LOADING and DONE.
+    assert_eq!(
+        t.eval("Object.entries(n).sort().join(' ')"),
+        "\"abort,1 change,1 message,1 ws close,1 ws error,1 xhr load,1 xhr loadend,1 xhr loadstart,1 xhr progress,1 xhr readystatechange,3\""
+    );
+}
+
+#[test]
 fn cookies_from_responses_and_script() {
     let mut t = h();
     t.site.add_with("https://a.test/", 200, "text/html", "<p>hi</p>", &[("Set-Cookie", "session=abc; HttpOnly; Path=/"), ("Set-Cookie", "theme=dark; Path=/")]);

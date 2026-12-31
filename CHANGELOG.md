@@ -18,6 +18,9 @@ Engine changes the web panel shares:
   its `Sec-Fetch-Site` and `Referer`, as links already were.
 - A link or form a page started is dropped once another page has replaced it. It used to run as
   the new page's own, with that page's site and cookies.
+- `onload`, `onerror`, `onmessage` and the other handler properties of `XMLHttpRequest`,
+  `WebSocket`, `AbortSignal`, `MessagePort` and `matchMedia` lists run once per event. They ran
+  twice, so a handler that sent a request sent it twice.
 
 ### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
 
