@@ -27,9 +27,6 @@ pub mod turbo;
 pub mod wasm_runtime;
 pub mod websocket;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub mod webtunnel;
-
 #[cfg(target_arch = "wasm32")]
 pub mod webrtc_stream;
 

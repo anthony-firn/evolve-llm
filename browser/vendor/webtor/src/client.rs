@@ -14,8 +14,6 @@ use crate::snowflake::{SnowflakeBridge, SnowflakeConfig};
 use crate::snowflake_ws::{SnowflakeWsConfig, SnowflakeWsStream};
 use crate::time::system_time_now;
 use crate::wasm_runtime::WasmRuntime;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::webtunnel::{create_webtunnel_stream, WebTunnelConfig};
 use http::Method;
 use std::sync::Arc;
 use std::time::Duration;
@@ -605,25 +603,9 @@ impl TorClient {
                     ));
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            BridgeType::WebTunnel { url, server_name } => {
-                self.log(
-                    &format!("Connecting via WebTunnel to {}", url),
-                    LogType::Info,
-                );
-                let mut config =
-                    WebTunnelConfig::new(url.clone(), fingerprint.clone()).with_timeout(timeout);
-                if let Some(sni) = server_name {
-                    config = config.with_server_name(sni.clone());
-                }
-                let stream = create_webtunnel_stream(config).await?;
-                self.log("Connected to WebTunnel bridge", LogType::Success);
-                self.create_channel_from_stream(stream, rsa_id).await?
-            }
-            #[cfg(target_arch = "wasm32")]
             BridgeType::WebTunnel { .. } => {
                 return Err(TorError::Internal(
-                    "WebTunnel is not supported in WASM. Use Snowflake bridge instead.".to_string(),
+                    "WebTunnel is not supported. Use Snowflake bridge instead.".to_string(),
                 ));
             }
         };
