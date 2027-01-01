@@ -43,6 +43,8 @@ Changes for Evolve Browser:
   engine to fetch a fresh consensus through the bridge (`TorClient::bootstrap`).
 - **No `psl` crate.** `IsolationKey::from_url`'s per-domain policy falls back to the host; the
   engine always passes explicit first-party keys computed with its own public suffix list.
+- **No direct `rsa` dependency.** webtor's manifest listed `rsa` but its code never used it. The
+  crate still comes in through Arti's tor-llcrypto (see below).
 - Manifests rewritten without workspace inheritance, benches, fuzzers or tests.
 
 Known limits inherited from webtor: the cached consensus is parsed without checking the directory
