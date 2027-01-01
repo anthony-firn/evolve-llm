@@ -260,8 +260,9 @@ panel is both. The engine makes no attempt to pass any service's automated-traff
 window on Wayland (winit), frames painted on the CPU by the engine and shown with softbuffer, and
 an address strip drawn with the engine's own text and painter in the system's dark or light
 colours. There are no tabs yet. Keys: Ctrl+L or F6 for the address, Alt+Left and Alt+Right for
-back and forward, F5 or Ctrl+R to reload, Ctrl+W or Ctrl+Q to close. On macOS they are Cmd+L,
-Cmd+[ and Cmd+], Cmd+R and Cmd+W or Cmd+Q, as in other Mac browsers, and Ctrl keys reach the page.
+back and forward, F5 or Ctrl+R to reload, Ctrl+W or Ctrl+Q to close. On macOS the Ctrl keys
+become Cmd (Cmd+L, Cmd+R, Cmd+W, Cmd+Q), back and forward are Cmd+[ and Cmd+], F6 and F5 work as
+on Linux, and Ctrl keys reach the page.
 Only the person drives it: there is no Pi in this window, and `--dump-text` only reads the page. It
 identifies itself as the panel does ([above](#how-the-engine-identifies-itself)),
 `navigator.webdriver` included.

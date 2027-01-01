@@ -23,6 +23,9 @@ Engine changes the web panel shares:
   twice, so a handler that sent a request sent it twice.
 - A link clicked while another page is still loading opens, as in other browsers. It was dropped
   when the earlier page arrived in the same moment.
+
+Native window only, on macOS (the web panel gets none of these):
+
 - In the native macOS build, Backspace deletes in text fields (it did nothing there), and
   Option+Backspace and Cmd+Backspace delete a word and to the line start. The web panel is
   unchanged.
@@ -30,7 +33,8 @@ Engine changes the web panel shares:
   and Option+Right move by word, Cmd+Left and Cmd+Right to the line start and end, Cmd+Up and
   Cmd+Down to the start and end of the text, and Shift with any of them selects. Ctrl+A and Ctrl+E
   move to the line start and end, Ctrl+K deletes to the line end and Option with forward Delete
-  (Fn+Option+Delete on a laptop) deletes the next word. Back and forward are Cmd+[ and Cmd+] there, so Option+Left and Option+Right reach the page.
+  (Fn+Option+Delete on a laptop) deletes the next word. Back and forward are Cmd+[ and Cmd+]
+  there, so Option+Left and Option+Right reach the page.
   The web panel is unchanged.
 - In the native macOS build, the window's own keys use Cmd as in other Mac browsers. Cmd+L goes
   to the address, Cmd+R reloads and Cmd+W or Cmd+Q closes, and Ctrl+L, Ctrl+R, Ctrl+W and Ctrl+Q
