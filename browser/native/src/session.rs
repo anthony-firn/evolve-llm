@@ -539,7 +539,7 @@ mod tests {
                 let mut strip = crate::chrome::Chrome::new(fonts(&["LiberationSans-Regular"]), true);
                 strip.set_url(&url(&engine));
                 strip.focus();
-                match strip.key("Enter", false) {
+                match strip.key("Enter", false, false, false) {
                     crate::chrome::Action::Reload => engine.reload(),
                     crate::chrome::Action::Go(text) => engine.navigate_typed(&text),
                     crate::chrome::Action::None => {}

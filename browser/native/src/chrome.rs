@@ -149,10 +149,37 @@ impl Chrome {
         self.dirty = true;
     }
 
-    /// A named key while focused. Returns what the window should do.
-    pub fn key(&mut self, name: &str, ctrl: bool) -> Action {
-        let prev = self.text[..self.caret].char_indices().next_back().map(|(i, _)| i).unwrap_or(0);
-        let next = self.caret + self.text[self.caret..].chars().next().map(char::len_utf8).unwrap_or(0);
+    /// A named key while focused, with Ctrl, Alt (Option) and Super (Cmd) held or not. Returns
+    /// what the window should do. On macOS the keys are those of Mac text fields: Option moves and
+    /// deletes by word, Cmd moves to the start and end and deletes to the start, Cmd+A selects all,
+    /// and Ctrl+A, Ctrl+E and Ctrl+K go to the start and end and delete to the end.
+    pub fn key(&mut self, name: &str, ctrl: bool, alt: bool, logo: bool) -> Action {
+        let mac = cfg!(target_os = "macos");
+        let (word, line, emacs) = (mac && alt && !ctrl && !logo, mac && logo && !ctrl && !alt, mac && ctrl && !alt && !logo);
+        let name = match name {
+            "ArrowUp" if word || line => "Home",
+            "ArrowDown" if word || line => "End",
+            "a" if emacs => "Home",
+            "e" if emacs => "End",
+            name => name,
+        };
+        let char_next = self.caret + self.text[self.caret..].chars().next().map(char::len_utf8).unwrap_or(0);
+        let prev = if line {
+            0
+        } else if word {
+            let before = self.text[..self.caret].trim_end_matches(|c: char| !c.is_alphanumeric());
+            before.trim_end_matches(char::is_alphanumeric).len()
+        } else {
+            self.text[..self.caret].char_indices().next_back().map(|(i, _)| i).unwrap_or(0)
+        };
+        let next = if line {
+            self.text.len()
+        } else if word {
+            let after = self.text[self.caret..].trim_start_matches(|c: char| !c.is_alphanumeric());
+            self.text.len() - after.trim_start_matches(char::is_alphanumeric).len()
+        } else {
+            char_next
+        };
         match name {
             "Enter" => {
                 // Only text the person typed is a typed address (which may start plain http).
@@ -179,8 +206,16 @@ impl Chrome {
                 self.caret = prev;
             }
             "Delete" => {
+                let next = if line { char_next } else { next };
                 self.edited |= next > self.caret;
                 self.text.replace_range(self.caret..next, "");
+            }
+            "k" if emacs => {
+                let from = if self.all { 0 } else { self.caret };
+                self.edited |= from < self.text.len();
+                self.text.truncate(from);
+                self.caret = from;
+                self.all = false;
             }
             "ArrowLeft" => {
                 self.caret = if self.all { 0 } else { prev };
@@ -198,7 +233,7 @@ impl Chrome {
                 self.caret = self.text.len();
                 self.all = false;
             }
-            "a" if ctrl => self.all = true,
+            "a" if (if mac { line } else { ctrl }) => self.all = true,
             _ => return Action::None,
         }
         self.dirty = true;
@@ -327,26 +362,28 @@ mod tests {
         let mut c = chrome();
         c.focus();
         c.insert("wikii");
-        assert!(matches!(c.key("Backspace", false), Action::None));
+        assert!(matches!(c.key("Backspace", false, false, false), Action::None));
         c.insert("pedia.org");
-        assert!(matches!(c.key("Enter", false), Action::Go(ref s) if s == "wikipedia.org"));
+        assert!(matches!(c.key("Enter", false, false, false), Action::Go(ref s) if s == "wikipedia.org"));
         assert!(!c.focused());
         // Escape puts the page's address back.
         c.focus();
         c.insert("typo");
-        c.key("Escape", false);
+        c.key("Escape", false, false, false);
         assert_eq!(c.text, "https://example.com/");
         // Arrows, Home and Delete edit by character, also across multi-byte text.
         c.focus();
         c.insert("aé");
-        c.key("Home", false);
-        c.key("Delete", false);
-        c.key("End", false);
-        c.key("ArrowLeft", false);
+        c.key("Home", false, false, false);
+        c.key("Delete", false, false, false);
+        c.key("End", false, false, false);
+        c.key("ArrowLeft", false, false, false);
         c.insert("x");
         assert_eq!(c.text, "xé");
-        c.key("a", true);
-        c.key("Backspace", false);
+        // Ctrl+A, or Cmd+A on macOS, selects all.
+        let mac = cfg!(target_os = "macos");
+        c.key("a", !mac, false, mac);
+        c.key("Backspace", false, false, false);
         assert_eq!(c.text, "");
         c.insert("\r");
         assert_eq!(c.text, "", "control characters are not typed");
@@ -357,31 +394,85 @@ mod tests {
         let mut c = chrome();
         c.set_url("http://bank.test:81/");
         c.focus();
-        assert!(matches!(c.key("Enter", false), Action::Reload));
+        assert!(matches!(c.key("Enter", false, false, false), Action::Reload));
         // Moving the caret is not an edit, and neither is a key or an input method commit that
         // changes nothing.
         c.focus();
-        c.key("End", false);
-        assert!(matches!(c.key("Enter", false), Action::Reload));
+        c.key("End", false, false, false);
+        assert!(matches!(c.key("Enter", false, false, false), Action::Reload));
         c.focus();
-        c.key("End", false);
-        c.key("Delete", false);
-        assert!(matches!(c.key("Enter", false), Action::Reload));
+        c.key("End", false, false, false);
+        c.key("Delete", false, false, false);
+        assert!(matches!(c.key("Enter", false, false, false), Action::Reload));
         c.focus();
-        c.key("Home", false);
-        c.key("Backspace", false);
-        assert!(matches!(c.key("Enter", false), Action::Reload));
+        c.key("Home", false, false, false);
+        c.key("Backspace", false, false, false);
+        assert!(matches!(c.key("Enter", false, false, false), Action::Reload));
         c.focus();
         c.insert("");
-        assert!(matches!(c.key("Enter", false), Action::Reload));
+        assert!(matches!(c.key("Enter", false, false, false), Action::Reload));
         assert_eq!(c.text, "http://bank.test:81/");
         // Typing the same address afresh is.
         c.focus();
         c.insert("http://bank.test:81/");
-        assert!(matches!(c.key("Enter", false), Action::Go(ref s) if s == "http://bank.test:81/"));
+        assert!(matches!(c.key("Enter", false, false, false), Action::Go(ref s) if s == "http://bank.test:81/"));
         // An http page the person opened shows the warning.
         c.set_url("http://bank.test:81/");
         assert!(c.insecure());
+    }
+
+    #[test]
+    fn mac_editing_keys_on_macos() {
+        let mac = cfg!(target_os = "macos");
+        let mut c = chrome();
+        let at_end = |c: &mut Chrome| {
+            c.blur();
+            c.focus();
+            c.key("End", false, false, false);
+        };
+        // https://example.com/ is 20 bytes: Option+Left stops before com and after the slashes.
+        at_end(&mut c);
+        let mut carets = vec![];
+        for (name, ctrl, alt, logo) in [("ArrowLeft", false, true, false), ("ArrowLeft", false, true, false), ("ArrowRight", false, true, false), ("ArrowLeft", false, false, true), ("ArrowRight", false, false, true), ("ArrowUp", false, false, true), ("ArrowDown", false, true, false)] {
+            c.key(name, ctrl, alt, logo);
+            carets.push(c.caret);
+        }
+        assert_eq!(carets, if mac { [16, 8, 15, 0, 20, 0, 20] } else { [19, 18, 19, 18, 19, 19, 19] });
+        assert!(matches!(c.key("Enter", false, false, false), Action::Reload), "moving is not an edit");
+        // Ctrl+A and Ctrl+E go to the start and end on macOS, where Cmd+A selects all.
+        at_end(&mut c);
+        c.key("a", true, false, false);
+        assert_eq!((c.caret, c.all), if mac { (0, false) } else { (20, true) });
+        c.key("e", true, false, false);
+        assert_eq!((c.caret, c.all), if mac { (20, false) } else { (20, true) });
+        at_end(&mut c);
+        c.key("a", false, false, true);
+        assert_eq!(c.all, mac);
+        // Option+Backspace deletes the word before the caret, Cmd+Backspace to the start.
+        at_end(&mut c);
+        c.key("Backspace", false, true, false);
+        assert_eq!(c.text, if mac { "https://example." } else { "https://example.com" });
+        c.key("Backspace", false, false, true);
+        assert_eq!(c.text, if mac { "" } else { "https://example.co" });
+        // Option+Delete deletes the next word, Cmd+Delete one character, and Ctrl+K to the end.
+        at_end(&mut c);
+        c.key("Home", false, false, false);
+        c.key("Delete", false, true, false);
+        assert_eq!(c.text, if mac { "://example.com/" } else { "ttps://example.com/" });
+        c.key("Delete", false, false, true);
+        assert_eq!(c.text, if mac { "//example.com/" } else { "tps://example.com/" });
+        c.key("ArrowRight", false, true, false);
+        c.key("k", true, false, false);
+        assert_eq!(c.text, if mac { "//example" } else { "tps://example.com/" });
+        c.key("k", true, false, false);
+        assert_eq!(c.text, if mac { "//example" } else { "tps://example.com/" });
+        // Words are letters and digits in any script, and the caret stays on character boundaries.
+        c.focus();
+        c.insert("aé.b");
+        c.key("ArrowLeft", false, true, false);
+        assert_eq!(c.caret, 4);
+        c.key("ArrowLeft", false, true, false);
+        assert_eq!(c.caret, if mac { 0 } else { 3 });
     }
 
     #[test]

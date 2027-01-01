@@ -35,6 +35,13 @@ Engine changes the web panel shares:
 - In the native macOS build, the window's own keys use Cmd as in other Mac browsers. Cmd+L goes
   to the address, Cmd+R reloads and Cmd+W or Cmd+Q closes, and Ctrl+L, Ctrl+R, Ctrl+W and Ctrl+Q
   reach the page. Linux is unchanged.
+- In the native macOS build, Option types the characters the keyboard layout gives it, such as ™
+  for Option+2 and å for Option+A, in the address strip and in pages. They were dropped.
+- In the native macOS build, the address strip takes the Mac editing keys too. Option+Left and
+  Option+Right move by word, Cmd+Left and Cmd+Right (or Cmd+Up and Cmd+Down) to the start and
+  end, Option+Backspace and Cmd+Backspace delete a word and to the start, Option with forward
+  Delete deletes the next word and Cmd+A selects all. Ctrl+A and Ctrl+E go to the start and end
+  and Ctrl+K deletes to the end.
 
 ### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
 

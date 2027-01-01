@@ -15,6 +15,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, Window, WindowId};
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
@@ -311,10 +312,10 @@ impl App {
                 None => {}
             }
         }
-        let text = event.text.as_ref().map(|t| t.to_string()).filter(|t| pressed && !ctrl && !alt && !logo && !t.chars().any(char::is_control));
+        let text = typed(&event.logical_key, event.text.as_deref(), event.text_with_all_modifiers(), ctrl, alt, logo).filter(|_| pressed);
         if self.chrome.focused() {
             if pressed {
-                match self.chrome.key(&name, ctrl) {
+                match self.chrome.key(&name, ctrl, alt, logo) {
                     Action::Go(url) => self.send(Cmd::Navigate(url)),
                     Action::Reload => self.send(Cmd::Reload),
                     Action::None => {}
@@ -426,6 +427,22 @@ fn history_key(name: &str, ctrl: bool, alt: bool, logo: bool) -> Option<Cmd> {
     }
 }
 
+/// The text a key types, from winit's `text` or, for an Option key on macOS, the characters the
+/// layout gives the key with its modifiers. Ctrl and Super (Cmd) keys type nothing, nor do Alt
+/// keys except on macOS, where Option types what the layout composes (Option+2 types ™). There an
+/// Option key the layout gives no character types nothing: an arrow, or an accent key such as
+/// Option+E, whose winit text is the bare letter and whose accent comes as an input method commit.
+fn typed(key: &Key, text: Option<&str>, composed: Option<&str>, ctrl: bool, alt: bool, logo: bool) -> Option<String> {
+    let text = if !alt {
+        text
+    } else if cfg!(target_os = "macos") && matches!(key, Key::Character(_)) {
+        composed
+    } else {
+        None
+    };
+    text.filter(|t| !ctrl && !logo && !t.chars().any(char::is_control)).map(str::to_string)
+}
+
 /// The DOM `key` value. winit's named keys use the DOM names, except Space and Super.
 fn dom_key(key: &Key) -> String {
     match key {
@@ -508,5 +525,31 @@ mod tests {
                 assert_eq!(shortcut(name, ctrl, alt, logo).is_none(), !history, "{name} {ctrl} {alt} {logo}");
             }
         }
+    }
+
+    #[test]
+    fn option_types_composed_characters_on_macos() {
+        let mac = cfg!(target_os = "macos");
+        let c = |s: &str| -> Key { Key::Character(s.into()) };
+        let named = |n: NamedKey| -> Key { Key::Named(n) };
+        // What winit sends for Option+2 and Option+Shift+2 on a US layout.
+        assert_eq!(typed(&c("™"), Some("™"), Some("™"), false, true, false).as_deref(), mac.then_some("™"));
+        assert_eq!(typed(&c("€"), Some("€"), Some("€"), false, true, false).as_deref(), mac.then_some("€"));
+        // Option+E outside a text field, and Option+Left with AppKit's arrow character.
+        assert_eq!(typed(&c("e"), Some("e"), None, false, true, false), None);
+        assert_eq!(typed(&named(NamedKey::ArrowLeft), None, Some("\u{f702}"), false, true, false), None);
+        assert_eq!(typed(&named(NamedKey::ArrowRight), Some("\u{f703}"), Some("\u{f703}"), false, true, false), None);
+        for (key, t) in [(NamedKey::Backspace, "\u{8}"), (NamedKey::Enter, "\r"), (NamedKey::Tab, "\t"), (NamedKey::Escape, "\u{1b}")] {
+            assert_eq!(typed(&named(key), Some(t), Some(t), false, true, false), None, "{t:?}");
+        }
+        // Shortcuts type nothing: Cmd+R, Cmd+Option+L, Ctrl+R, Ctrl+Option+K.
+        assert_eq!(typed(&c("r"), Some("r"), Some("r"), false, false, true), None);
+        assert_eq!(typed(&c("l"), Some("l"), Some("¬"), false, true, true), None);
+        assert_eq!(typed(&c("r"), Some("r"), Some("\u{12}"), true, false, false), None);
+        assert_eq!(typed(&c("k"), Some("k"), Some("˚"), true, true, false), None);
+        // Keys without Option type winit's text as before.
+        assert_eq!(typed(&c("a"), Some("a"), Some("a"), false, false, false).as_deref(), Some("a"));
+        assert_eq!(typed(&named(NamedKey::Space), Some(" "), Some(" "), false, false, false).as_deref(), Some(" "));
+        assert_eq!(typed(&named(NamedKey::Enter), Some("\r"), Some("\r"), false, false, false), None);
     }
 }
