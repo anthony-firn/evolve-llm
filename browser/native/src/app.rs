@@ -300,18 +300,15 @@ impl App {
         let (ctrl, alt, logo) = (self.mods.control_key(), self.mods.alt_key(), self.mods.super_key());
         let name = dom_key(&event.logical_key);
         if pressed {
-            match (name.as_str(), ctrl, alt) {
-                ("l", true, false) | ("F6", _, _) | ("d", false, true) => {
+            match shortcut(&name, ctrl, alt, logo) {
+                Some(Shortcut::Address) => {
                     self.chrome.focus();
                     window.set_ime_allowed(true);
                     return window.request_redraw();
                 }
-                ("F5", _, _) | ("r", true, false) => return self.send(Cmd::Reload),
-                ("q" | "w", true, false) => return event_loop.exit(),
-                _ => {}
-            }
-            if let Some(cmd) = history_key(&name, ctrl, alt, logo) {
-                return self.send(cmd);
+                Some(Shortcut::Quit) => return event_loop.exit(),
+                Some(Shortcut::Send(cmd)) => return self.send(cmd),
+                None => {}
             }
         }
         let text = event.text.as_ref().map(|t| t.to_string()).filter(|t| pressed && !ctrl && !alt && !logo && !t.chars().any(char::is_control));
@@ -390,6 +387,30 @@ impl App {
     }
 }
 
+/// A key the window takes before the page sees it.
+enum Shortcut {
+    Address,
+    Quit,
+    Send(Cmd),
+}
+
+/// The window's own keys: Ctrl+L (or Alt+D), Ctrl+R, Ctrl+W and Ctrl+Q, or on macOS, where Ctrl
+/// and Option keys edit text, Cmd+L, Cmd+R, Cmd+W and Cmd+Q as in other Mac browsers. F6 and F5
+/// and the history keys work on both.
+fn shortcut(name: &str, ctrl: bool, alt: bool, logo: bool) -> Option<Shortcut> {
+    let mac = cfg!(target_os = "macos");
+    let held = if mac { logo && !ctrl && !alt } else { ctrl && !alt };
+    match name {
+        "F6" => Some(Shortcut::Address),
+        "l" if held => Some(Shortcut::Address),
+        "d" if alt && !ctrl && !mac => Some(Shortcut::Address),
+        "F5" => Some(Shortcut::Send(Cmd::Reload)),
+        "r" if held => Some(Shortcut::Send(Cmd::Reload)),
+        "q" | "w" if held => Some(Shortcut::Quit),
+        _ => history_key(name, ctrl, alt, logo).map(Shortcut::Send),
+    }
+}
+
 /// Back and forward: Alt+Left and Alt+Right, or on macOS, where Option+Left and Option+Right move
 /// by word in text, Cmd+[ and Cmd+] as in other Mac browsers.
 fn history_key(name: &str, ctrl: bool, alt: bool, logo: bool) -> Option<Cmd> {
@@ -454,6 +475,38 @@ mod tests {
         assert_eq!(forward("]", false, false, true), mac);
         for (name, ctrl, alt, logo) in [("ArrowLeft", true, true, false), ("ArrowLeft", false, false, false), ("ArrowLeft", false, false, true), ("[", false, false, false), ("[", true, false, true), ("[", false, true, true), ("ArrowUp", false, true, false)] {
             assert!(history_key(name, ctrl, alt, logo).is_none(), "{name} {ctrl} {alt} {logo}");
+        }
+    }
+
+    #[test]
+    fn shell_keys_use_cmd_on_macos() {
+        let mac = cfg!(target_os = "macos");
+        let address = |name, ctrl, alt, logo| matches!(shortcut(name, ctrl, alt, logo), Some(Shortcut::Address));
+        let reload = |name, ctrl, alt, logo| matches!(shortcut(name, ctrl, alt, logo), Some(Shortcut::Send(Cmd::Reload)));
+        let quit = |name, ctrl, alt, logo| matches!(shortcut(name, ctrl, alt, logo), Some(Shortcut::Quit));
+        assert_eq!(address("l", false, false, true), mac, "Cmd+L");
+        assert_eq!(reload("r", false, false, true), mac, "Cmd+R");
+        assert_eq!(quit("w", false, false, true), mac, "Cmd+W");
+        assert_eq!(quit("q", false, false, true), mac, "Cmd+Q");
+        assert_eq!(address("l", true, false, false), !mac, "Ctrl+L");
+        assert_eq!(reload("r", true, false, false), !mac, "Ctrl+R");
+        assert_eq!(quit("w", true, false, false), !mac, "Ctrl+W");
+        assert_eq!(quit("q", true, false, false), !mac, "Ctrl+Q");
+        // Linux ignores Super with Ctrl as before, and keeps Alt+D, which types ∂ on a Mac.
+        assert_eq!(address("l", true, false, true), !mac, "Ctrl+Super+L");
+        assert_eq!(address("d", false, true, false), !mac, "Alt+D");
+        assert!(address("F6", false, false, false) && reload("F5", false, false, false));
+        assert_eq!(matches!(shortcut("[", false, false, true), Some(Shortcut::Send(Cmd::Back))), mac, "Cmd+[");
+        for name in ["l", "r", "w", "q"] {
+            assert!(shortcut(name, true, true, false).is_none() && shortcut(name, false, true, true).is_none(), "{name} with Alt");
+            assert!(shortcut(name, false, false, false).is_none() && shortcut(name, false, true, false).is_none(), "{name}");
+        }
+        // The keys text fields edit with stay with the page (Alt+Left and Alt+Right are history on Linux).
+        for name in ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace", "Delete", "Home", "End", "a", "e", "k", "c", "x", "v", "z"] {
+            for (ctrl, alt, logo) in [(false, false, true), (false, true, false), (true, false, false), (false, true, true), (true, false, true)] {
+                let history = !mac && alt && !ctrl && matches!(name, "ArrowLeft" | "ArrowRight");
+                assert_eq!(shortcut(name, ctrl, alt, logo).is_none(), !history, "{name} {ctrl} {alt} {logo}");
+            }
         }
     }
 }

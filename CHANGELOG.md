@@ -32,6 +32,9 @@ Engine changes the web panel shares:
   move to the line start and end, Ctrl+K deletes to the line end and Option with forward Delete
   (Fn+Option+Delete on a laptop) deletes the next word. Back and forward are Cmd+[ and Cmd+] there, so Option+Left and Option+Right reach the page.
   The web panel is unchanged.
+- In the native macOS build, the window's own keys use Cmd as in other Mac browsers. Cmd+L goes
+  to the address, Cmd+R reloads and Cmd+W or Cmd+Q closes, and Ctrl+L, Ctrl+R, Ctrl+W and Ctrl+Q
+  reach the page. Linux is unchanged.
 
 ### Evolve VM: the host decides GitHub writes (breaking for programs that call the API)
 
