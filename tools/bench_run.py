@@ -169,9 +169,17 @@ def replay(model, wording, task, raw_json, raw_trace, cfg, seed):
 
 
 def using(tmp):
-    """This user's processes whose command line or TMPDIR mentions `tmp`."""
+    """This user's processes whose command line or TMPDIR mentions `tmp`. Without /proc (macOS) ps shows command
+    lines but no environments, so there only the command line counts (Chrome's names its profile in TMPDIR)."""
     mark, env = str(tmp).encode(), b"TMPDIR=" + str(tmp).encode() + b"\0"
-    for p in Path("/proc").iterdir() if Path("/proc").is_dir() else []:
+    if not Path("/proc").is_dir():
+        listed = subprocess.run(["ps", "-x", "-ww", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True)
+        for line in listed.stdout.splitlines():
+            pid, _, command = line.strip().partition(b" ")
+            if pid.isdigit() and mark in command:
+                yield int(pid)
+        return
+    for p in Path("/proc").iterdir():
         if p.name.isdigit():
             try:
                 if mark in (p / "cmdline").read_bytes() or env in (p / "environ").read_bytes():

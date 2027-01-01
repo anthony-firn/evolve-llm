@@ -54,6 +54,12 @@ def gone(pid, seconds=10):
     """Whether a process has ended (or is a zombie) within `seconds`."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
+        if not Path("/proc").is_dir():  # macOS: ps gives the state; nothing at all once the process has gone
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            if not state or state.startswith("Z"):
+                return True
+            time.sleep(0.1)
+            continue
         try:
             if (Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0]) == "Z":
                 return True
