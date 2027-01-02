@@ -192,7 +192,7 @@ impl App {
 
     fn engine_event(&mut self, window: &Window, event: evolve_browser::host::OutEvent) {
         use evolve_browser::host::OutEvent;
-        match event {
+        match session::for_terminal(event) {
             OutEvent::Title { title } => window.set_title(if title.is_empty() { "Evolve" } else { &title }),
             OutEvent::Url { url, .. } => {
                 self.chrome.set_url(&url);

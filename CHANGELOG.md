@@ -24,6 +24,13 @@ Engine changes the web panel shares:
 - A link clicked while another page is still loading opens, as in other browsers. It was dropped
   when the earlier page arrived in the same moment.
 
+The native program on Linux and macOS:
+
+- Console messages, dialogs and errors a page prints to the terminal, and the title and text of
+  `--dump-text`, show control characters, bidi controls and line separators as escapes such as
+  `\x1b`. A page could send the terminal that started the browser escape sequences, for example
+  one some terminals take as a clipboard write, and print lines that read as the program's own.
+
 Native window only, on macOS (the web panel gets none of these):
 
 - In the native macOS build, Backspace deletes in text fields (it did nothing there), and

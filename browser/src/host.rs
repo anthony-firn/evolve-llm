@@ -55,6 +55,33 @@ pub enum OutEvent {
     Network { route: String, state: String, detail: String },
 }
 
+/// Page text made safe to print to a terminal or a log. Control characters (C0, DEL and C1),
+/// bidi controls and line separators become escapes such as `\x1b`, `\n` or `\u{202e}`, so a page
+/// cannot send the terminal commands, show text in another order than it is, or start a line
+/// that reads as the program's own. Tabs stay, and with `lines` newlines too (a text dump).
+pub fn printable(text: &str, lines: bool) -> std::borrow::Cow<'_, str> {
+    let escaped = |c: char| match c {
+        '\t' => false,
+        '\n' => !lines,
+        '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => true,
+        _ => false,
+    };
+    if !text.chars().any(escaped) {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for c in text.chars() {
+        match c {
+            c if !escaped(c) => out.push(c),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c <= '\u{ff}' => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+        }
+    }
+    out.into()
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SelectOption {
     pub label: String,
@@ -197,5 +224,19 @@ impl ShellProvider for PageShell {
     fn set_clipboard_text(&self, text: String) -> Result<(), blitz_traits::shell::ClipboardError> {
         emit(OutEvent::Clipboard { text });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::printable;
+
+    #[test]
+    fn printable_escapes_what_a_terminal_would_act_on() {
+        assert!(matches!(printable("plain\ttext, émoji 👍🏽", false), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(printable("a\x1b]52;c;aGk=\x07b\u{9b}2J\u{7f}", false), r"a\x1b]52;c;aGk=\x07b\x9b2J\x7f");
+        assert_eq!(printable("one\r\ntwo\u{2028}three", false), r"one\r\ntwo\u{2028}three");
+        assert_eq!(printable("one\r\ntwo", true), "one\\r\ntwo");
+        assert_eq!(printable("\u{202e}exe.txt\u{2066}\u{200f}\u{61c}", true), r"\u{202e}exe.txt\u{2066}\u{200f}\u{61c}");
     }
 }

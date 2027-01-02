@@ -305,7 +305,10 @@ Stderr gets one line per repaint with its time (style, layout and painting) and 
 present. `--headless` loads a page without a window; `--dump-text` then prints the agent text
 snapshot (`src/agent.rs`), `--screenshot` saves the engine's frame as PNG (exit status 1 when it has none) and `--no-js` runs
 pages without JavaScript. `browser/native/measure.py` compares memory with Firefox; the results
-are in `browser/native/MEMORY.md`.
+are in `browser/native/MEMORY.md`. Page text on stderr or in the `--dump-text` output (console
+messages, dialogs, errors, the title) shows control characters, bidi controls and line separators
+as escapes such as `\x1b` or `\n`, so a page cannot send the terminal commands or print lines that
+look like the program's own.
 
 ## Limits
 

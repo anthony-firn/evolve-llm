@@ -1,6 +1,7 @@
 //! Render a saved page natively: `cargo run --example render -- <base-url> <dir> <out.png> [width height]`.
 //! Every file in <dir> is served at <base-url><file name>; index.html at <base-url>.
 
+use evolve_browser::host::printable;
 use evolve_browser::testing::Harness;
 
 fn main() {
@@ -40,7 +41,7 @@ fn main() {
     t.settle();
     eprintln!("loaded in {:?}", start.elapsed());
     for line in t.console() {
-        eprintln!("{line}");
+        eprintln!("{}", printable(&line, false));
     }
     let frame = t.engine.take_frame().map(|f| f.to_vec()).unwrap_or_default();
     let (fw, fh) = t.engine.frame_size();
@@ -50,5 +51,5 @@ fn main() {
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&frame).unwrap();
     let snap = t.engine.snapshot(1500);
-    eprintln!("--- snapshot ---\n{}", snap["text"].as_str().unwrap_or(""));
+    eprintln!("--- snapshot ---\n{}", printable(snap["text"].as_str().unwrap_or(""), true));
 }

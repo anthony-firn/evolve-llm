@@ -163,7 +163,7 @@ async fn drive(opts: Options, mut rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) {
                 Some(ui) => {
                     let _ = ui.proxy.send_event(UiEvent::Engine(event));
                 }
-                None => report(&event, opts.verbose),
+                None => report(event, opts.verbose),
             }
         }
         client.cookies_changed.set(false);
@@ -353,12 +353,24 @@ fn copy_frame(engine: &Engine, frame: &Mutex<Frame>) {
     }
 }
 
-fn report(event: &OutEvent, verbose: bool) {
+/// The event with the page text that gets printed escaped for the terminal (`host::printable`).
+/// Other events, and the window's uses of them, are left as they are.
+pub fn for_terminal(event: OutEvent) -> OutEvent {
+    let p = |s: String| host::printable(&s, false).into_owned();
     match event {
+        OutEvent::Error { text } => OutEvent::Error { text: p(text) },
+        OutEvent::Dialog { kind, text } => OutEvent::Dialog { kind: p(kind), text: p(text) },
+        OutEvent::Console { level, text } => OutEvent::Console { level: p(level), text: p(text) },
+        other => other,
+    }
+}
+
+fn report(event: OutEvent, verbose: bool) {
+    match for_terminal(event) {
         OutEvent::Error { text } => eprintln!("error {text}"),
         OutEvent::Dialog { kind, text } => eprintln!("dialog {kind} {text}"),
         OutEvent::Console { level, text } if verbose || level == "error" => eprintln!("console {level} {text}"),
-        OutEvent::Url { url, .. } if verbose => eprintln!("url {url}"),
+        OutEvent::Url { url, .. } if verbose => eprintln!("url {}", host::printable(&url, false)),
         _ => {}
     }
 }
@@ -404,10 +416,11 @@ fn finish(engine: &mut Engine, headless: &Headless) {
     }
     if headless.dump_text {
         let snap = engine.snapshot(50_000);
-        println!("{}", snap["title"].as_str().unwrap_or(""));
-        println!("{}", snap["url"].as_str().unwrap_or(""));
+        let field = |name: &str, lines: bool| host::printable(snap[name].as_str().unwrap_or(""), lines).into_owned();
+        println!("{}", field("title", false));
+        println!("{}", field("url", false));
         println!();
-        println!("{}", snap["text"].as_str().unwrap_or(""));
+        println!("{}", field("text", true));
     }
     if failed && !headless.hold {
         std::process::exit(1);
