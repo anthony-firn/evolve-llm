@@ -2,6 +2,7 @@
 //! connection pooling, redirects, cookies with SameSite rules, CORS for script requests, and
 //! content decoding.
 
+use super::cookies::{Api, Jar};
 use super::http::{self, Framing, ResponseHead};
 use super::{Credentials, FetchRequest, FetchResponse, LogEntry, Mode, Redirect};
 use super::policy::{self, Context};
@@ -213,7 +214,7 @@ enum ExchangeError {
 pub struct Client {
     route: RefCell<Route>,
     tls: Arc<rustls::ClientConfig>,
-    pub jar: RefCell<cookie_store::CookieStore>,
+    pub jar: RefCell<Jar>,
     pool: RefCell<HashMap<String, Vec<Conn>>>,
     active: RefCell<HashMap<String, usize>>,
     /// Per host: (priority, arrival, waker); lowest priority value is served first, FIFO within.
@@ -250,11 +251,7 @@ impl Client {
     }
 
     fn with_route(route: Route, cookies_json: Option<&str>) -> Self {
-        let psl = Some(policy::suffix_list().clone());
-        let jar = cookies_json
-            .and_then(|json| cookie_store::serde::json::load_all(json.as_bytes()).ok())
-            .map(|jar| jar.with_suffix_list(psl.clone().unwrap()))
-            .unwrap_or_else(|| cookie_store::CookieStore::new_with_public_suffix(psl));
+        let jar = cookies_json.and_then(Jar::load).unwrap_or_default();
         Client {
             route: RefCell::new(route),
             tls: super::tls::config(),
@@ -306,9 +303,7 @@ impl Client {
     }
 
     pub fn cookies_json(&self) -> String {
-        let mut out = Vec::new();
-        let _ = cookie_store::serde::json::save_incl_expired_and_nonpersistent(&self.jar.borrow(), &mut out);
-        String::from_utf8(out).unwrap_or_default()
+        self.jar.borrow().to_json()
     }
 
     pub fn clear_cookies(&self) {
@@ -327,54 +322,24 @@ impl Client {
     }
 
     pub fn script_cookies(&self, url: &Url) -> String {
-        self.jar
-            .borrow()
-            .matches(url)
-            .into_iter()
-            .filter(|c| c.http_only() != Some(true))
-            .map(|c| format!("{}={}", c.name(), c.value()))
-            .collect::<Vec<_>>()
-            .join("; ")
+        self.jar.borrow().cookies(url, Api::Script, |_| true).join("; ")
     }
 
     pub fn set_script_cookie(&self, url: &Url, value: &str) {
-        if !cookie_string_allowed(value) {
-            return;
-        }
-        let Ok(raw) = cookie::Cookie::parse(value.to_string()) else { return };
-        if raw.http_only() == Some(true) {
-            return;
-        }
-        let Ok(cookie) = cookie_store::Cookie::try_from_raw_cookie(&raw, url) else { return };
-        let mut jar = self.jar.borrow_mut();
-        // cookie_store only guards HttpOnly cookies from writes through addresses that are not
-        // http or https, and a page's address is, so a script could replace or expire one.
-        if jar.get(&String::from(&cookie.domain), &cookie.path, cookie.name()).is_some_and(|old| old.http_only() == Some(true)) {
-            return;
-        }
-        if make_room(&mut jar, &cookie) && jar.insert(cookie.into_owned(), url).is_ok() {
+        if self.jar.borrow_mut().set(url, value, Api::Script) {
             self.cookies_changed.set(true);
         }
     }
 
     fn cookie_header(&self, url: &Url, initiator: Option<&Url>, ctx: Context) -> Option<String> {
-        let jar = self.jar.borrow();
-        let pairs: Vec<String> = jar
-            .matches(url)
-            .into_iter()
-            .filter(|c| policy::cookie_allowed(c.same_site(), initiator, url, ctx))
-            // A jar saved before such cookies were refused may still hold one.
-            .filter(|c| cookie_string_allowed(c.name()) && cookie_string_allowed(c.value()))
-            .map(|c| format!("{}={}", c.name(), c.value()))
-            .collect();
+        let pairs = self.jar.borrow().cookies(url, Api::Http, |c| policy::cookie_allowed(c.same_site(), initiator, url, ctx));
         (!pairs.is_empty()).then(|| pairs.join("; "))
     }
 
     fn store_cookies(&self, url: &Url, head: &ResponseHead) {
         let mut jar = self.jar.borrow_mut();
-        for value in head.all("set-cookie").filter(|v| cookie_string_allowed(v)) {
-            let Ok(cookie) = cookie_store::Cookie::parse(value, url) else { continue };
-            if make_room(&mut jar, &cookie) && jar.insert(cookie.into_owned(), url).is_ok() {
+        for value in head.all("set-cookie") {
+            if jar.set(url, value, Api::Http) {
                 self.cookies_changed.set(true);
             }
         }
@@ -844,51 +809,6 @@ pub async fn with_timeout<T>(fut: impl Future<Output = T>, ms: i32) -> Option<T>
 #[allow(dead_code)]
 fn _assert_rc(_: Rc<Client>) {}
 
-/// RFC 6265bis ignores a cookie string with a control character other than tab, NUL included.
-/// Stored, one such cookie would make every Cookie header for its site invalid, and the request
-/// writer would leave out all of the site's cookies.
-fn cookie_string_allowed(s: &str) -> bool {
-    !s.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
-}
-
-/// RFC 6265bis ignores a cookie whose name and value together pass 4096 bytes. The jar keeps at
-/// most MAX_COOKIES cookies of at most MAX_JAR_BYTES together, so neither a page nor the native
-/// shell's renderer process (which may set cookies for any site once a page takes it over) can
-/// grow it without limit. Past the caps new cookies are ignored; cookies already there can still
-/// be replaced or removed.
-const MAX_COOKIE_BYTES: usize = 4096;
-const MAX_COOKIES: usize = 3000;
-const MAX_JAR_BYTES: usize = 4 << 20;
-
-fn cookie_bytes(c: &cookie_store::Cookie) -> usize {
-    c.name().len() + c.value().len() + c.domain.as_cow().map_or(0, |d| d.len()) + AsRef::<str>::as_ref(&c.path).len()
-}
-
-/// Whether `new` may go into `jar` within the caps. Expired cookies stay in the store until
-/// something removes them, so a full jar drops those first.
-fn make_room(jar: &mut cookie_store::CookieStore, new: &cookie_store::Cookie) -> bool {
-    if new.is_expired() {
-        // It removes a cookie that is there, or is ignored.
-        return true;
-    }
-    if new.name().len() + new.value().len() > MAX_COOKIE_BYTES {
-        return false;
-    }
-    let same = |c: &cookie_store::Cookie| c.name() == new.name() && AsRef::<str>::as_ref(&c.path) == AsRef::<str>::as_ref(&new.path) && c.domain.as_cow() == new.domain.as_cow();
-    let fits = |jar: &cookie_store::CookieStore| {
-        let (count, bytes) = jar.iter_any().filter(|c| !same(c)).fold((0, 0), |(n, b), c| (n + 1, b + cookie_bytes(c)));
-        count < MAX_COOKIES && bytes + cookie_bytes(new) <= MAX_JAR_BYTES
-    };
-    if fits(jar) {
-        return true;
-    }
-    let expired: Vec<(String, String, String)> = jar.iter_any().filter(|c| c.is_expired()).map(|c| (String::from(&c.domain), String::from(&c.path), c.name().to_string())).collect();
-    for (domain, path, name) in &expired {
-        jar.remove(domain, path, name);
-    }
-    fits(jar)
-}
-
 /// HTTPS-only for one hop of `req`. Only the person's own request counts as typed, not where it
 /// redirects.
 fn https_only_hop(req: &FetchRequest, url: &mut Url, hop: usize, exceptions: &mut HashSet<String>) -> Result<(), String> {
@@ -921,7 +841,7 @@ mod tests {
         for i in 0..MAX_COOKIES + 10 {
             client.set_script_cookie(&site(i), "a=1");
         }
-        assert_eq!(client.jar.borrow().iter_any().count(), MAX_COOKIES);
+        assert_eq!(count(&client), MAX_COOKIES);
         assert_eq!(client.script_cookies(&site(MAX_COOKIES)), "", "past the cap new cookies are ignored");
         // Cookies already there can still be replaced or removed, and a removed one makes room.
         client.set_script_cookie(&site(0), "a=2");
@@ -931,7 +851,7 @@ mod tests {
         let head = ResponseHead { status: 200, reason: "OK".into(), headers: vec![("Set-Cookie".into(), "b=1".into())] };
         client.store_cookies(&site(MAX_COOKIES + 20), &head);
         assert_eq!(client.script_cookies(&site(MAX_COOKIES + 20)), "b=1");
-        assert_eq!(client.jar.borrow().iter_any().count(), MAX_COOKIES);
+        assert_eq!(count(&client), MAX_COOKIES);
         // A cookie over 4096 bytes is ignored, whoever sets it.
         let big = format!("c={}", "x".repeat(MAX_COOKIE_BYTES));
         client.set_script_cookie(&site(0), &big);
@@ -943,8 +863,137 @@ mod tests {
         for i in 0..1100 {
             client.set_script_cookie(&site(i), &value);
         }
-        let jar = client.jar.borrow();
-        let bytes: usize = jar.iter_any().map(cookie_bytes).sum();
-        assert!(bytes <= MAX_JAR_BYTES && jar.iter_any().count() < 1100, "{bytes}");
+        let bytes = client.jar.borrow().bytes();
+        assert!(bytes <= MAX_JAR_BYTES && count(&client) < 1100, "{bytes}");
+    }
+
+    use crate::net::cookies::{MAX_COOKIES, MAX_COOKIE_BYTES, MAX_JAR_BYTES};
+
+    fn count(client: &Client) -> usize {
+        client.jar.borrow().len()
+    }
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    fn set_cookie(values: &[&str]) -> ResponseHead {
+        ResponseHead { status: 200, reason: "OK".into(), headers: values.iter().map(|v| ("Set-Cookie".to_string(), v.to_string())).collect() }
+    }
+
+    /// The Cookie header of a request to `to` typed into the address bar.
+    fn sent(client: &Client, to: &str) -> String {
+        client.cookie_header(&url(to), None, Context::Navigation { safe_method: true }).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_host_only_cookie_is_a_cookie_of_its_own() {
+        let client = Client::direct(Policy::public(), None);
+        client.store_cookies(&url("https://example.test/"), &set_cookie(&["sid=real; Path=/"]));
+        // A sibling sets the same name for the whole site: a second cookie, not a replacement.
+        client.store_cookies(&url("https://sibling.example.test/"), &set_cookie(&["sid=evil; Domain=example.test; Path=/"]));
+        assert_eq!(sent(&client, "https://example.test/"), "sid=real; sid=evil");
+        assert_eq!(sent(&client, "https://sibling.example.test/"), "sid=evil", "a host-only cookie stays with its host");
+        // The same for the site itself, with and without Domain. A replaced cookie keeps its
+        // place, and removing one leaves the other.
+        let site = url("https://example.test/");
+        client.store_cookies(&site, &set_cookie(&["x=1", "x=2; Domain=example.test"]));
+        assert_eq!(sent(&client, "https://example.test/"), "sid=real; sid=evil; x=1; x=2");
+        client.store_cookies(&site, &set_cookie(&["x=3"]));
+        assert_eq!(sent(&client, "https://example.test/"), "sid=real; sid=evil; x=3; x=2");
+        client.store_cookies(&site, &set_cookie(&["x=; Domain=example.test; Max-Age=0"]));
+        assert_eq!(sent(&client, "https://example.test/"), "sid=real; sid=evil; x=3");
+        // Scripts of other hosts do not see a host-only cookie.
+        client.set_script_cookie(&url("https://a.example.test/"), "h=1");
+        assert_eq!(client.script_cookies(&url("https://b.example.test/")), "sid=evil");
+        assert_eq!(client.script_cookies(&url("https://a.example.test/")), "sid=evil; h=1");
+    }
+
+    #[test]
+    fn the_cookie_header_lists_longer_paths_first_then_older_cookies() {
+        let client = Client::direct(Policy::public(), None);
+        for (i, name) in ["k", "c", "x", "a", "q", "m", "b", "z"].iter().enumerate() {
+            let path = ["/", "/docs", "/docs/api"][i % 3];
+            client.store_cookies(&url("https://a.test/"), &set_cookie(&[&format!("{name}={i}; Path={path}")]));
+        }
+        let order = "x=2; m=5; c=1; q=4; z=7; k=0; a=3; b=6";
+        assert_eq!(sent(&client, "https://a.test/docs/api/x"), order);
+        assert_eq!(client.script_cookies(&url("https://a.test/docs/api/x")), order);
+        // Kept when the jar is saved and loaded again.
+        let again = Client::direct(Policy::public(), Some(&client.cookies_json()));
+        assert_eq!(sent(&again, "https://a.test/docs/api/x"), order);
+    }
+
+    #[test]
+    fn cookie_name_prefixes_are_enforced() {
+        let client = Client::direct(Policy::public(), None);
+        let page = url("https://a.test/page");
+        let headers = [
+            "__Secure-ok=1; Secure",
+            "__Secure-no=1",
+            "__SECURE-no2=1",
+            "__Host-ok=1; Secure; Path=/",
+            "__Host-domain=1; Secure; Path=/; Domain=a.test",
+            "__Host-nopath=1; Secure",
+            "__Host-subpath=1; Secure; Path=/dir",
+            "__Host-insecure=1; Path=/",
+            "__host-ok2=1; Secure; Path=/",
+        ];
+        client.store_cookies(&page, &set_cookie(&headers));
+        for write in ["__Host-script=1; Path=/", "__Host-script2=1; Secure; Path=/", "__Secure-script=1"] {
+            client.set_script_cookie(&page, write);
+        }
+        assert_eq!(client.script_cookies(&url("https://a.test/dir/x")), "__Secure-ok=1; __Host-ok=1; __host-ok2=1; __Host-script2=1");
+    }
+
+    #[test]
+    fn an_insecure_page_cannot_set_or_overwrite_a_secure_cookie() {
+        let client = Client::direct(Policy::public(), None);
+        client.store_cookies(&url("https://example.test/"), &set_cookie(&["sid=real; Secure; Path=/"]));
+        let insecure = url("http://example.test/");
+        client.store_cookies(&insecure, &set_cookie(&["sid=evil; Path=/", "sid=evil; Path=/sub", "t=1; Secure", "other=1"]));
+        client.store_cookies(&url("http://sub.example.test/"), &set_cookie(&["sid=evil; Domain=example.test"]));
+        client.set_script_cookie(&insecure, "sid=evil");
+        assert_eq!(sent(&client, "https://example.test/sub/x"), "sid=real; other=1");
+        assert_eq!(sent(&client, "http://example.test/sub/x"), "other=1");
+        // A secure page may replace it.
+        client.store_cookies(&url("https://example.test/"), &set_cookie(&["sid=new; Secure; Path=/"]));
+        assert_eq!(sent(&client, "https://example.test/"), "sid=new; other=1");
+    }
+
+    #[test]
+    fn scripts_cannot_replace_expire_or_shadow_an_httponly_cookie() {
+        let client = Client::direct(Policy::public(), None);
+        let page = url("https://bank.test/account/home");
+        client.store_cookies(&page, &set_cookie(&["sid=secret; Path=/; HttpOnly", "tok=1; Path=/app; HttpOnly"]));
+        let writes = ["sid=evil; Path=/", "sid=evil; Path=/account", "sid=evil; Path=/; Domain=bank.test", "sid=; Path=/; Max-Age=0", "sid=evil; Path=/; HttpOnly", "tok=evil; Path=/app/deeper"];
+        for write in writes {
+            client.set_script_cookie(&page, write);
+        }
+        client.set_script_cookie(&url("https://www.bank.test/"), "sid=evil; Domain=bank.test; Path=/");
+        assert_eq!(client.script_cookies(&page), "");
+        assert_eq!(client.script_cookies(&url("https://www.bank.test/")), "");
+        // A same-name cookie on a path the HttpOnly cookie does not cover is allowed. Under that
+        // cookie's path the HttpOnly one is listed first.
+        client.set_script_cookie(&page, "tok=2; Path=/");
+        assert_eq!(sent(&client, "https://bank.test/app/x"), "tok=1; sid=secret; tok=2");
+    }
+
+    #[test]
+    fn a_jar_saved_before_loads_with_its_host_only_flags() {
+        // The format cookie_store wrote. The __Host- cookie without Secure and the Domain cookie
+        // for a public suffix would be refused now, so they are dropped, and the expired one is
+        // not sent.
+        let old = r#"[{"raw_cookie":"a=1; Path=/","path":["/",true],"domain":{"HostOnly":"example.test"},"expires":"SessionEnd"},
+            {"raw_cookie":"p=1; Domain=co.uk; Path=/","path":["/",true],"domain":{"Suffix":"co.uk"},"expires":"SessionEnd"},
+            {"raw_cookie":"b=2; Domain=example.test; Path=/","path":["/",true],"domain":{"Suffix":"example.test"},"expires":{"AtUtc":"2100-01-01T00:00:00Z"}},
+            {"raw_cookie":"__Host-c=3; Path=/","path":["/",true],"domain":{"HostOnly":"example.test"},"expires":"SessionEnd"},
+            {"raw_cookie":"gone=1; Path=/","path":["/",true],"domain":{"HostOnly":"example.test"},"expires":{"AtUtc":"2000-01-01T00:00:00Z"}}]"#;
+        let client = Client::direct(Policy::public(), Some(old));
+        assert_eq!(sent(&client, "https://example.test/"), "a=1; b=2");
+        assert_eq!(sent(&client, "https://www.example.test/"), "b=2");
+        assert_eq!(sent(&client, "https://shop.co.uk/"), "");
+        let again = Client::direct(Policy::public(), Some(&client.cookies_json()));
+        assert_eq!((sent(&again, "https://example.test/").as_str(), sent(&again, "https://www.example.test/").as_str()), ("a=1; b=2", "b=2"));
     }
 }

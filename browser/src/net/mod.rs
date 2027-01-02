@@ -2,6 +2,7 @@
 //! with browser cookie and CORS rules.
 
 pub mod client;
+pub mod cookies;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod direct;
 pub mod http;

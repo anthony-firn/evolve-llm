@@ -956,7 +956,7 @@ mod tests {
         // handlers, with the values a renderer that was taken over can send.
         let client = Client::direct(Policy::public(), None);
         let url = Url::parse("https://bank.test/").unwrap();
-        client.jar.borrow_mut().parse("sid=secret; HttpOnly; Path=/", &url).unwrap();
+        assert!(client.jar.borrow_mut().set(&url, "sid=secret; HttpOnly; Path=/", evolve_browser::net::cookies::Api::Http));
         for write in ["sid=evil; Path=/", "sid=; Path=/; Max-Age=0", "sid=evil; Path=/; HttpOnly", "sid=evil; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"] {
             set_cookie(&client, &url, write);
         }

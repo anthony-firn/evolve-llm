@@ -50,6 +50,14 @@ Engine changes the web panel shares:
 - A cookie whose text holds a control character, NUL included, is ignored, whether a page sets it
   or a server does. One such cookie made the engine leave out every cookie for its site.
 - `document.cookie` can no longer replace or expire a cookie the site set as HttpOnly.
+- Cookies follow RFC 6265bis more closely. A cookie set without a Domain attribute goes only to
+  the host that set it and is a cookie of its own beside a Domain cookie with the same name and
+  path. The Cookie header lists longer paths first, then older cookies. A `__Host-` cookie needs
+  Secure, Path=/ and no Domain, and a `__Secure-` cookie needs Secure. A page on plain HTTP
+  (localhost aside) cannot set a Secure cookie, nor one with the same name on a path under a
+  Secure cookie's path. A page's script cannot set a cookie with the name of an HttpOnly cookie
+  on a path under that cookie's path, so it cannot put one before it in a request. Saved cookies
+  still load (see [browser/API.md](browser/API.md)).
 - Dialog and error text is cut at 2000 bytes, as console messages already were, and so are the
   console errors the engine writes itself, such as uncaught exceptions. Text a page copies stays
   whole.

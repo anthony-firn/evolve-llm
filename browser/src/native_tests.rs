@@ -403,7 +403,7 @@ fn page_script_cannot_replace_or_expire_an_http_only_cookie() {
         let client = client(Policy::allow_private_for_tests());
         // The site set these itself with HttpOnly, which keeps them from page scripts.
         for cookie in ["sid=secret; HttpOnly; Path=/", "keep=1; HttpOnly; Path=/"] {
-            client.jar.borrow_mut().parse(cookie, &Url::parse(&origin).unwrap()).unwrap();
+            assert!(client.jar.borrow_mut().set(&Url::parse(&origin).unwrap(), cookie, crate::net::cookies::Api::Http));
         }
         let (mut engine, notify) = engine(&client);
         engine.navigate_typed(&origin);
