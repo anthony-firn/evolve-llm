@@ -361,9 +361,9 @@ not, can still push another site's cookies out of the jar, HttpOnly and Secure o
 loading from so many sites whose servers set cookies that none of them holds more than that site.
 A site that holds k cookies starts to lose them once about 3000 / k sites holding as many have set
 theirs, so about 3000 sites of one cookie reach a site with one, and 16 full sites of 180 reach a
-site at that cap. By size, about 1050 sites that each set one cookie of 4 KB reach a site whose
-cookies come to less than 4 KB. Against a site whose cookies are Secure, all of this needs the
-flooding cookies to be Secure as well. Each name under a suffix
+site at that cap. By size, about 1050 sites that each set one cookie of just under 4 KB reach a
+site whose cookies come to less than 4 KB. Flooding cookies without Secure can take a site whose
+cookies are Secure down to its last cookie, but not that one. Each name under a suffix
 on the public suffix list, such as a hosting service's, is a site of its own, so a determined page
 can do this. A page that takes over its renderer can do the same without any server, by setting
 cookies for about 3000 hosts of different sites itself. That way it can push out every cookie of
