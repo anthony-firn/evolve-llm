@@ -5,6 +5,9 @@
 //!   sets for the whole site (`Domain=`) is a second cookie beside it, not a replacement.
 //! - The Cookie header lists cookies with longer paths first, then older ones first. A cookie
 //!   that replaces another keeps the older one's creation time.
+//! - A Domain attribute must be the host or a name above it within the host's own site
+//!   (registrable domain), and not a public suffix. A host that is a suffix may name itself, and
+//!   the cookie is then its own alone.
 //! - A name that starts with `__Secure-` needs Secure, one that starts with `__Host-` needs
 //!   Secure, no Domain and `Path=/` (either in any case).
 //! - A page that is not secure cannot set a Secure cookie, nor one with the name of a Secure
@@ -346,13 +349,22 @@ fn create(url: &Url, text: &str, api: Api) -> Option<Cookie<'static>> {
         }
         cookie.domain = CookieDomain::host_only(url).ok()?;
     }
+    // A Domain above the host's own site is refused, as in other browsers: a host under
+    // s3.amazonaws.com (a suffix) may not set a cookie for amazonaws.com (not one), as every site
+    // under s3.amazonaws.com would get it.
+    if let CookieDomain::Suffix(d) = &cookie.domain {
+        if site(d) != site(url.host_str()?) {
+            return None;
+        }
+    }
     if cookie.secure() == Some(true) && !secure(url) {
         return None;
     }
     prefix_ok(&cookie).then_some(cookie)
 }
 
-/// Whether a cookie from a saved jar could be set under the rules here (its origin is not known).
+/// Whether a cookie from a saved jar could be set under the rules here. Its origin is not known,
+/// so a Domain above the site of the host that set it cannot be told from a site's own.
 fn storable(c: &Cookie) -> bool {
     matches!(c.domain, CookieDomain::HostOnly(_) | CookieDomain::Suffix(_))
         && !public_suffix(&c.domain)

@@ -74,8 +74,11 @@ without a Domain attribute), and `created` and `used`, numbers that order the co
 they were first set and last set, sent or read by a script. A jar saved before these existed still
 loads, its cookies counted as created and used in the order they are listed. Cookies the jar would
 refuse now (expired ones, a `__Host-` or `__Secure-` cookie without what its prefix needs, a
-Domain cookie for a public suffix, which counts any top-level name) are dropped on load. A cookie
-listed more than once is kept once, as created first, and of more than 3000 cookies the 3000 most
+Domain cookie for a public suffix, which counts any top-level name) are dropped on load. A saved
+cookie does not say which host set it, so loading cannot drop a Domain cookie for a name above the
+site of the host that set it, such as `Domain=amazonaws.com` from a host under `s3.amazonaws.com`.
+Such cookies are refused when set, so only a jar saved before that check, or one written by other
+means, can bring one in. A cookie listed more than once is kept once, as created first, and of more than 3000 cookies the 3000 most
 recently used are kept. Loading numbers `created` and `used` again from 0 in the same order. The
 per-site and total caps then apply as the rest are added back in the order they were created.
 

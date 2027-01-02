@@ -64,6 +64,10 @@ Engine changes the web panel shares:
   counted only the public suffixes the list names, so `Domain=ck` from a page under `co.ck`, or
   `Domain=test`, was kept and sent to every site under that name. Saved cookies like that are
   dropped when the jar loads.
+- A host can no longer set a cookie for a name above its own site. `Domain=amazonaws.com` from a
+  host under `s3.amazonaws.com`, a public suffix, was kept and sent to every host under
+  `amazonaws.com`. A saved cookie does not say which host set it, so saved cookies like that still
+  load.
 - The cookie jar keeps at most 180 cookies of 256 KB together for each site (registrable domain)
   and 3000 cookies of 4 MB in all. To make room for a new cookie, the least recently used
   cookies of its site go first. A full jar takes room from the site that holds the most, so sites

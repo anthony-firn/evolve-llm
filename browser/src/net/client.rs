@@ -1350,6 +1350,31 @@ mod tests {
     }
 
     #[test]
+    fn a_domain_above_the_hosts_own_site_is_refused() {
+        // amazonaws.com is not on the public suffix list and s3.amazonaws.com is, so a host under
+        // s3.amazonaws.com is a site of its own and may not set a cookie for all of amazonaws.com,
+        // whether its server or its script sets it. Nor may a host under x.kawasaki.jp (by the
+        // rule *.kawasaki.jp) set one for kawasaki.jp. s3.amazonaws.com itself is a suffix.
+        let client = Client::direct(Policy::public(), None);
+        let evil = url("https://evil.s3.amazonaws.com/");
+        client.store_cookies(&evil, &set_cookie(&["t=1; Domain=amazonaws.com; Path=/", "p=1; Domain=s3.amazonaws.com; Path=/"]));
+        client.set_script_cookie(&evil, "s=1; Domain=amazonaws.com; Path=/");
+        client.store_cookies(&url("https://evil.x.kawasaki.jp/"), &set_cookie(&["k=1; Domain=kawasaki.jp; Path=/"]));
+        assert_eq!(count(&client), 0);
+        for to in ["https://bank.execute-api.us-east-1.amazonaws.com/", "https://other.s3.amazonaws.com/", "https://kawasaki.jp/", "https://y.x.kawasaki.jp/"] {
+            assert_eq!(sent(&client, to), "", "{to}");
+        }
+        // A Domain within the host's own site is kept, the site's name or one under it, and a
+        // host under s3.amazonaws.com may name itself.
+        let page = url("https://a.b.example.com/");
+        client.store_cookies(&page, &set_cookie(&["d=1; Domain=b.example.com; Path=/", "e=1; Domain=example.com; Path=/"]));
+        client.set_script_cookie(&page, "f=1; Domain=b.example.com; Path=/");
+        assert_eq!((sent(&client, "https://c.b.example.com/").as_str(), sent(&client, "https://www.example.com/").as_str()), ("d=1; e=1; f=1", "e=1"));
+        client.store_cookies(&evil, &set_cookie(&["own=1; Domain=evil.s3.amazonaws.com; Path=/"]));
+        assert_eq!(sent(&client, "https://x.evil.s3.amazonaws.com/"), "own=1");
+    }
+
+    #[test]
     fn a_script_cannot_create_an_httponly_cookie() {
         let client = Client::direct(Policy::public(), None);
         client.set_script_cookie(&url("https://a.test/"), "h=1; HttpOnly; Path=/");
