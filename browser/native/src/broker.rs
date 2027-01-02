@@ -267,9 +267,8 @@ impl Renderer {
         self.last_input.is_some_and(|t| t.elapsed() < ACTIVATION)
     }
 
-    /// Whether one more line about its frames or settling may go to stderr (and the window hear
-    /// that it settled): at most TEXT_PER_SECOND a second, like its text, with a count of those
-    /// dropped.
+    /// Whether one more line about its frames or settling may go to stderr: at most
+    /// TEXT_PER_SECOND a second, like its text, with a count of those dropped.
     fn status_line(&mut self) -> bool {
         let (show, dropped) = self.lines.allow(Instant::now());
         if dropped > 0 {
@@ -594,6 +593,9 @@ struct Broker {
     /// A page the person asked for (an address, back, forward, reload, a link they clicked, the
     /// first page) has not settled yet: the next Settled may reset `ended`, once.
     resettable: bool,
+    /// Since the broker last opened a page for the person (as for `resettable`, and the stopped
+    /// page), the window has not heard that a page settled.
+    unsettled: bool,
     /// The headless results taken so far (`Broker::once`).
     results: Cell<u8>,
 }
@@ -606,7 +608,7 @@ const FINISHED: u8 = 8;
 
 async fn drive(opts: Options, mut rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) {
     let size = (opts.width, opts.height, opts.dpr);
-    let mut b = Broker { opts, ui, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size, last_url: String::new(), shot_failed: false, ended: 0, resettable: false, results: Cell::new(0) };
+    let mut b = Broker { opts, ui, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size, last_url: String::new(), shot_failed: false, ended: 0, resettable: false, unsettled: false, results: Cell::new(0) };
     let first = b.opts.url.clone();
     let probe = b.opts.probe.take();
     let mut current = b.start(first.as_deref(), probe).await;
@@ -786,6 +788,18 @@ impl Broker {
         seen & (kind | FINISHED) == 0
     }
 
+    /// What a Settled from the renderer does. It resets the count of renderers that ended in a row
+    /// once per page the window asked for, so a renderer that keeps saying it settled cannot keep
+    /// that count down. It says whether to print a status line, within the renderer's limit, and
+    /// whether to tell the window, which hears it once for each renderer and each page the person
+    /// asked for whatever that limit (a windowed screenshot waits for it).
+    fn settled(&mut self, r: &mut Renderer) -> (bool, bool) {
+        if std::mem::take(&mut self.resettable) {
+            self.ended = 0;
+        }
+        (r.status_line(), std::mem::take(&mut self.unsettled))
+    }
+
     /// Pass a window command on. Err when the renderer has left too much unread.
     fn forward(&mut self, r: &mut Renderer, cmd: Cmd) -> Result<(), String> {
         self.panics.commands(std::slice::from_ref(&cmd));
@@ -793,9 +807,9 @@ impl Broker {
         match &cmd {
             Cmd::Navigate(_) => {
                 self.last_url = r.typed.as_ref().map(Url::to_string).unwrap_or_default();
-                self.resettable = true;
+                (self.resettable, self.unsettled) = (true, true);
             }
-            Cmd::Back | Cmd::Forward | Cmd::Reload => self.resettable = true,
+            Cmd::Back | Cmd::Forward | Cmd::Reload => (self.resettable, self.unsettled) = (true, true),
             Cmd::Resize { width, height, dpr } => {
                 self.size = (*width, *height, *dpr);
                 r.expect_size(device_size(*width, *height, *dpr));
@@ -828,7 +842,7 @@ impl Broker {
                 req.user_activated = r.activation(&req);
                 // A link the person clicked (the broker saw the input) is a page they asked for.
                 if req.user_activated && req.mode == Mode::Navigate {
-                    self.resettable = true;
+                    (self.resettable, self.unsettled) = (true, true);
                 }
                 let (client, done) = (self.client.clone(), r.fetched_tx.clone());
                 let task = tokio::task::spawn_local(async move { client.fetch(req).await });
@@ -888,17 +902,13 @@ impl Broker {
                 }
             }
             ToBroker::Settled { secs, timed_out, paints, median_ms } => {
-                // Once per page the window asked for: a renderer that keeps saying it settled
-                // cannot keep the count of renderers that ended in a row down.
-                if std::mem::take(&mut self.resettable) {
-                    self.ended = 0;
-                }
-                if r.status_line() {
+                let (line, tell) = self.settled(r);
+                if line {
                     let settled = session::Settled { secs, timed_out, paints, median_ms };
                     eprintln!("{}", session::settled_line(&settled, self.client.log.borrow().len()));
-                    if let Some(ui) = &self.ui {
-                        let _ = ui.proxy.send_event(UiEvent::Settled);
-                    }
+                }
+                if let (true, Some(ui)) = (tell, &self.ui) {
+                    let _ = ui.proxy.send_event(UiEvent::Settled);
                 }
             }
             ToBroker::Shot(shot) => {
@@ -957,7 +967,7 @@ mod tests {
 
     fn broker() -> Broker {
         let opts = Options { url: None, javascript: true, width: 800, height: 600, dpr: 1.0, timeout_ms: 1000.0, verbose: false, headless: None, sandbox: true, probe: None, fail: None };
-        Broker { opts, ui: None, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size: (800, 600, 1.0), last_url: String::new(), shot_failed: false, ended: 0, resettable: false, results: Cell::new(0) }
+        Broker { opts, ui: None, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size: (800, 600, 1.0), last_url: String::new(), shot_failed: false, ended: 0, resettable: false, unsettled: false, results: Cell::new(0) }
     }
 
     #[test]
@@ -1049,6 +1059,28 @@ mod tests {
         b.ended = 2;
         b.handle(&mut r, settled()).unwrap();
         assert_eq!(b.ended, 2, "once per page");
+        let _ = r.kill();
+    }
+
+    #[test]
+    fn the_window_hears_that_a_page_settled_whatever_the_status_line_limit() {
+        // A windowed screenshot waits for it. Frames can use up the status lines of a second.
+        let (mut b, (mut r, _unread)) = (broker(), renderer());
+        b.forward(&mut r, Cmd::Reload).unwrap();
+        while r.status_line() {}
+        assert_eq!(b.settled(&mut r), (false, true));
+        assert!(!b.settled(&mut r).1, "once per page");
+        b.forward(&mut r, Cmd::Navigate("https://a.test/".into())).unwrap();
+        assert!(b.settled(&mut r).1);
+        // And after a link the person clicked.
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            r.input(&Cmd::Pointer { kind: "down", x: 1.0, y: 1.0, button: 0, buttons: 1, mods: 0 });
+            let mut nav = req("data:,x", Mode::Navigate);
+            nav.user_activated = true;
+            b.handle(&mut r, ToBroker::Fetch { id: 1, req: nav }).unwrap();
+        });
+        assert!(b.settled(&mut r).1);
         let _ = r.kill();
     }
 
