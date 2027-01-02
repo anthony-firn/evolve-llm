@@ -84,8 +84,10 @@ impl Jar {
     /// `cookie_store`, which has the host-only flag as the domain's `HostOnly` or `Suffix` tag).
     /// Cookies such a jar has no creation or use time for count as created and used in the order
     /// they are listed. Cookies the rules here would refuse now, and expired ones, are left out,
-    /// and the caps apply as cookies are added in the order they were created. None when it does
-    /// not parse.
+    /// a cookie listed more than once is kept as created first, and of more than MAX_COOKIES the
+    /// most recently used are kept. Their times become 0 to n in the same order, so no saved time
+    /// can run the clock over. The caps then apply as cookies are added in the order they were
+    /// created. None when it does not parse.
     pub fn load(json: &str) -> Option<Jar> {
         let list: Vec<serde_json::Value> = serde_json::from_str(json).ok()?;
         let mut entries = Vec::new();
@@ -98,10 +100,23 @@ impl Jar {
                 }
             }
         }
+        // Stable sorts: cookies with the same time keep the order they are listed in.
         entries.sort_by_key(|e| e.created);
-        let clock = entries.iter().map(|e| e.created.max(e.used) + 1).max().unwrap_or(0);
-        let mut jar = Jar { clock, ..Jar::default() };
-        for entry in entries {
+        let mut seen = std::collections::HashSet::new();
+        entries.retain(|e| seen.insert((e.cookie.name().to_string(), e.cookie.domain.clone(), String::from(&*e.cookie.path))));
+        if entries.len() > MAX_COOKIES {
+            entries.sort_by_key(|e| Reverse((e.used, e.created)));
+            entries.truncate(MAX_COOKIES);
+            entries.sort_by_key(|e| e.created);
+        }
+        let mut by_use: Vec<usize> = (0..entries.len()).collect();
+        by_use.sort_by_key(|&i| entries[i].used);
+        for (n, i) in by_use.into_iter().enumerate() {
+            entries[i].used = n as u64;
+        }
+        let mut jar = Jar { clock: entries.len() as u64, ..Jar::default() };
+        for (n, mut entry) in entries.into_iter().enumerate() {
+            entry.created = n as u64;
             jar.admit(entry, |_| true);
         }
         Some(jar)

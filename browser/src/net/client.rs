@@ -1106,6 +1106,32 @@ mod tests {
     }
 
 
+    #[test]
+    fn a_saved_jar_is_numbered_again_and_cut_to_one_of_each_cookie_when_loaded() {
+        let cookie = |name: &str, host: &str, times: &str| format!(r#"{{"raw_cookie":"{name}=1; Path=/","path":["/",true],"domain":{{"HostOnly":"{host}"}},"expires":"SessionEnd"{times}}}"#);
+        // Times at the top of the range do not overflow the jar's clock. They become 0 to n in
+        // the same order, and a cookie set after loading is newer than every loaded one.
+        let max = u64::MAX;
+        let saved = [cookie("m", "a.test", &format!(r#","created":{max},"used":{max}"#)), cookie("a", "a.test", r#","created":0,"used":5"#), cookie("b", "a.test", r#","created":7,"used":1"#)];
+        let client = Client::direct(Policy::public(), Some(&format!("[{}]", saved.join(","))));
+        let times: Vec<(String, u64, u64)> = serde_json::from_str::<Vec<serde_json::Value>>(&client.cookies_json()).unwrap().iter().map(|c| (c["raw_cookie"].as_str().unwrap()[..1].to_string(), c["created"].as_u64().unwrap(), c["used"].as_u64().unwrap())).collect();
+        assert_eq!(times, [("a".into(), 0, 1), ("b".into(), 1, 0), ("m".into(), 2, 2)]);
+        client.store_cookies(&url("https://a.test/"), &set_cookie(&["n=1; Path=/"]));
+        assert_eq!(sent(&client, "https://a.test/"), "a=1; b=1; m=1; n=1");
+        // A cookie listed twice is kept once, so removing it removes it.
+        let one = cookie("d", "a.test", "");
+        let client = Client::direct(Policy::public(), Some(&format!("[{one},{one}]")));
+        assert_eq!(count(&client), 1);
+        client.store_cookies(&url("https://a.test/"), &set_cookie(&["d=; Path=/; Max-Age=0"]));
+        assert_eq!((count(&client), sent(&client, "https://a.test/").as_str()), (0, ""));
+        // Of a list longer than the jar holds, the most recently used are kept.
+        let n = MAX_COOKIES + 5;
+        let list: Vec<String> = (0..n).map(|i| cookie(&format!("c{i}"), &format!("s{i}.test"), &format!(r#","created":{i},"used":{}"#, n - i))).collect();
+        let client = Client::direct(Policy::public(), Some(&format!("[{}]", list.join(","))));
+        assert_eq!(count(&client), MAX_COOKIES);
+        assert_eq!((sent(&client, &format!("https://s{}.test/", MAX_COOKIES - 1)).as_str(), sent(&client, &format!("https://s{}.test/", n - 1)).as_str()), (format!("c{}=1", MAX_COOKIES - 1).as_str(), ""));
+    }
+
     use crate::net::cookies::{MAX_COOKIES, MAX_COOKIE_BYTES, MAX_JAR_BYTES, MAX_SITE_BYTES, MAX_SITE_COOKIES};
 
     #[test]
