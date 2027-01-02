@@ -1177,6 +1177,40 @@ mod tests {
     }
 
     #[test]
+    fn a_domain_cookie_for_a_public_suffix_is_refused() {
+        // Suffixes the list has by a wildcard rule (np, ck), by name (co.uk) or not at all (a
+        // top-level name it does not list, such as test): no page under one sets a cookie for it.
+        let client = Client::direct(Policy::public(), None);
+        let cases = [
+            ("https://evil.com.np/", "t=1; Domain=np; Path=/", "https://bank.com.np/"),
+            ("https://evil.co.ck/", "t=1; Domain=ck; Path=/", "https://bank.co.ck/"),
+            ("https://a.co.uk/", "t=1; Domain=co.uk; Path=/", "https://b.co.uk/"),
+            ("https://a.example.test/", "t=1; Domain=test; Path=/", "https://b.test/"),
+        ];
+        for (from, cookie, to) in cases {
+            client.store_cookies(&url(from), &set_cookie(&[cookie]));
+            assert_eq!((sent(&client, from), sent(&client, to)), (String::new(), String::new()), "{cookie} from {from}");
+        }
+        assert_eq!(count(&client), 0);
+        // A registrable domain may be the Domain. A host that is a suffix itself may name itself,
+        // and the cookie is its own alone, as is one without Domain.
+        client.store_cookies(&url("https://a.example.com/"), &set_cookie(&["s=1; Domain=example.com; Path=/"]));
+        assert_eq!(sent(&client, "https://www.example.com/"), "s=1");
+        client.store_cookies(&url("http://localhost/"), &set_cookie(&["l=1; Domain=localhost; Path=/", "h=1; Path=/"]));
+        assert_eq!((sent(&client, "http://localhost/").as_str(), sent(&client, "http://a.localhost/").as_str()), ("l=1; h=1", ""));
+        client.store_cookies(&url("http://127.0.0.1/"), &set_cookie(&["v4=1; Path=/"]));
+        assert_eq!(sent(&client, "http://127.0.0.1/"), "v4=1");
+        // A saved jar with such cookies loads without them, whatever the case of the domain. An
+        // IP address is not a suffix.
+        let saved = |domain: &str| format!(r#"{{"raw_cookie":"t=1; Domain={domain}; Path=/","path":["/",true],"domain":{{"Suffix":"{domain}"}},"expires":"SessionEnd"}}"#);
+        let list: Vec<String> = ["ck", "np", "co.uk", "Co.Uk", "test", "example.com", "[2001:db8::1]"].iter().map(|d| saved(d)).collect();
+        let client = Client::direct(Policy::public(), Some(&format!("[{}]", list.join(","))));
+        assert_eq!(count(&client), 2);
+        assert_eq!(sent(&client, "https://bank.co.ck/"), "");
+        assert_eq!((sent(&client, "https://www.example.com/").as_str(), sent(&client, "https://[2001:db8::1]/").as_str()), ("t=1", "t=1"));
+    }
+
+    #[test]
     fn a_jar_saved_before_loads_with_its_host_only_flags() {
         // The format cookie_store wrote. The __Host- cookie without Secure and the Domain cookie
         // for a public suffix would be refused now, so they are dropped, and the expired one is

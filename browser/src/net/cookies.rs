@@ -265,7 +265,7 @@ impl Entry {
 /// has no registrable domain for (a public suffix itself, `localhost`), is a site of its own.
 fn site(domain: &str) -> String {
     use publicsuffix::Psl;
-    if domain.starts_with('[') || domain.parse::<std::net::Ipv4Addr>().is_ok() {
+    if ip_address(domain) {
         return domain.to_string();
     }
     policy::suffix_list().domain(domain.as_bytes()).and_then(|d| std::str::from_utf8(d.as_bytes()).ok().map(str::to_string)).unwrap_or_else(|| domain.to_string())
@@ -293,7 +293,7 @@ fn create(url: &Url, text: &str, api: Api) -> Option<Cookie<'static>> {
     }
     // Refuses a Domain attribute the host does not domain-match.
     let mut cookie = Cookie::try_from_raw_cookie(&raw, url).ok()?.into_owned();
-    if matches!(cookie.domain, CookieDomain::Suffix(_)) && cookie.domain.is_public_suffix(policy::suffix_list()) {
+    if public_suffix(&cookie.domain) {
         // A public suffix as the Domain: only that host itself may set it, and for itself alone.
         if !cookie.domain.host_is_identical(url) {
             return None;
@@ -308,14 +308,30 @@ fn create(url: &Url, text: &str, api: Api) -> Option<Cookie<'static>> {
 
 /// Whether a cookie from a saved jar could be set under the rules here (its origin is not known).
 fn storable(c: &Cookie) -> bool {
-    let public_suffix = matches!(c.domain, CookieDomain::Suffix(_)) && c.domain.is_public_suffix(policy::suffix_list());
     matches!(c.domain, CookieDomain::HostOnly(_) | CookieDomain::Suffix(_))
-        && !public_suffix
+        && !public_suffix(&c.domain)
         && !c.is_expired()
         && cookie_string_allowed(c.name())
         && cookie_string_allowed(c.value())
         && c.name().len() + c.value().len() <= MAX_COOKIE_BYTES
         && prefix_ok(c)
+}
+
+/// Whether a cookie's Domain attribute names a public suffix: a name that is its own suffix by the
+/// public suffix list's rules, whether the list has it by name (`co.uk`), by a wildcard rule (`ck`,
+/// under `*.ck`) or not at all (any name of one label, such as `test` or `localhost`, by the list's
+/// default rule). `cookie_store`'s own test counts only the first. An IP address is not a suffix,
+/// and a Domain naming one matches that address alone.
+fn public_suffix(domain: &CookieDomain) -> bool {
+    use publicsuffix::Psl;
+    let CookieDomain::Suffix(d) = domain else { return false };
+    let d = d.to_ascii_lowercase();
+    !ip_address(&d) && policy::suffix_list().suffix(d.as_bytes()).is_some_and(|s| s == d.as_bytes())
+}
+
+/// An IPv4 address, or an IPv6 one in brackets as a URL's host has it.
+fn ip_address(host: &str) -> bool {
+    host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
 fn prefixed(name: &str, prefix: &str) -> bool {
@@ -353,8 +369,7 @@ fn domain_match(host: &str, domain: &str) -> bool {
         || (host.len() > domain.len()
             && host.ends_with(domain)
             && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
-            && !host.starts_with('[')
-            && host.parse::<std::net::Ipv4Addr>().is_err())
+            && !ip_address(host))
 }
 
 /// Whether either domain domain-matches the other.
