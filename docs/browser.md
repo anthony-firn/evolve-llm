@@ -333,9 +333,9 @@ So a site with few cookies keeps them while other sites fill the jar. A cookie a
 pushes out an HttpOnly cookie of its own site, and a cookie from a page on plain HTTP never pushes
 out a Secure one of its own site. When nothing else of that site can go, the cookie is refused.
 Other sites filling the jar never make it refuse a cookie. In the worst case one renderer can make
-the broker hold about 1.6 GB. That is an estimate from the code, not a
-measurement (another reading of the code gives about 1.5 GB), and most of it is 16 replies of 64 MB
-with their addresses, arriving from the network or waiting for the renderer. A renderer that sends
+the broker hold under 2 GB. That is an estimate from the code, not a measurement. Readings of the
+code so far give about 1.5 to 1.9 GB, and most of it is 16 replies of 64 MB with their addresses,
+arriving from the network or waiting for the renderer. A renderer that sends
 what no honest one would, crashes, is stopped by the sandbox or goes past one of the limits that end
 it is ended and replaced by a new one with the stopped page, and the window keeps running. A
 renderer is replaced at most 3 times in a row: when a fourth ends with no page the person asked for
@@ -359,12 +359,13 @@ loading from so many sites whose servers set cookies that none of them holds mor
 About 3000 sites that each set one cookie, or about 1000 that each set one of 4 KB, reach a site
 that holds a single small cookie, and fewer reach a site that holds more. Each name under a suffix
 on the public suffix list, such as a hosting service's, is a site of its own, so a determined page
-can do this. The renderer stays for
-the window's later pages, typed addresses included, so a page that takes it over sees and
-controls every page opened in that window after it, until that renderer ends. It can use as much
-CPU and memory in its own process as your user may, since no limit is set on it yet, and make the
-broker hold up to the 1.6 GB above. A page's script, taken over or not, can still set a cookie
-with the name of an HttpOnly cookie on a path outside that cookie's path, for example `/` for an
+can do this. The renderer stays for the window's later pages, typed addresses included, so a page
+that takes it over sees and controls every page opened in that window after it, until that
+renderer ends. It can use as much CPU and memory in its own process as your user may, since no
+limit is set on it yet, and make the broker hold the memory above for as long as it runs. Nothing
+ends a renderer for what it leaves unread within those limits, and no time limit applies yet. A
+page's script, taken over or not, can still set a cookie with the name of an HttpOnly cookie on a
+path outside that cookie's path, for example `/` for an
 HttpOnly cookie on `/app`: requests under `/app` list the HttpOnly cookie first, and requests
 elsewhere carry only the page's cookie. A server on another host of the same site can still set
 a cookie of the same name for the whole site, as in other browsers. System fonts are out of its
@@ -379,7 +380,7 @@ send headless results again. Landlock checks that need a newer kernel than the o
 skipped. The broker's message checks, caps and rate limits have unit tests in
 `browser/native/src/broker.rs` and `ipc.rs` that use in-memory channels and a stand-in process, not
 a real renderer, and the cookie rules have unit tests in `browser/src/net/client.rs`. The window is
-not opened in tests, and the 1.6 GB estimate and the macOS build are not tested here.
+not opened in tests, and the memory estimate and the macOS build are not tested here.
 
 The network route is direct: TCP from this computer, the engine's rustls TLS (ring provider,
 Mozilla roots) and HTTP/1.1. Every connection resolves the host again and connects only to an
