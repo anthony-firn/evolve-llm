@@ -28,6 +28,10 @@ use wasm_bindgen::JsCast;
 
 const PER_HOST: usize = 6;
 const TIMEOUT_MS: i32 = 45_000;
+/// Idle connections kept for reuse: at most MAX_IDLE in all and PER_HOST per host, each for at most
+/// IDLE_MS.
+const MAX_IDLE: usize = 64;
+const IDLE_MS: f64 = 60_000.0;
 
 /// The route to websites: `tor:` (the Tor network over Snowflake) or a Wisp relay's ws(s):// URL.
 pub const TOR_ROUTE: &str = "tor:";
@@ -215,7 +219,7 @@ pub struct Client {
     route: RefCell<Route>,
     tls: Arc<rustls::ClientConfig>,
     pub jar: RefCell<Jar>,
-    pool: RefCell<HashMap<String, Vec<Conn>>>,
+    pool: RefCell<IdlePool<Conn>>,
     active: RefCell<HashMap<String, usize>>,
     /// Per host: (priority, arrival, waker); lowest priority value is served first, FIFO within.
     waiters: RefCell<HashMap<String, Vec<(u8, u64, Waker)>>>,
@@ -273,7 +277,7 @@ impl Client {
     pub fn set_relay(&self, url: &str) {
         if self.route.borrow().url() != Route::new(url).url() {
             *self.route.borrow_mut() = Route::new(url);
-            self.pool.borrow_mut().clear();
+            self.pool.borrow_mut().idle.clear();
         }
     }
 
@@ -565,7 +569,7 @@ impl Client {
 
         let _slot = self.acquire(&key, req.dest).await;
         for attempt in 0..2 {
-            let pooled = if attempt == 0 { self.pool.borrow_mut().get_mut(&key).and_then(Vec::pop) } else { None };
+            let pooled = if attempt == 0 { self.pool.borrow_mut().take(&key, crate::clock::now()) } else { None };
             let reused = pooled.is_some();
             let mut conn = match pooled {
                 Some(c) => c,
@@ -576,7 +580,7 @@ impl Client {
                 None => return Err(format!("{host} did not respond within {} seconds", TIMEOUT_MS / 1000)),
                 Some(Ok((head, body, reusable))) => {
                     if reusable {
-                        self.pool.borrow_mut().entry(key.clone()).or_default().push(conn);
+                        self.pool.borrow_mut().put(key.clone(), conn, crate::clock::now());
                     }
                     return Ok((head, body));
                 }
@@ -739,9 +743,14 @@ struct SlotGuard<'a> {
 
 impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
-        if let Some(n) = self.client.active.borrow_mut().get_mut(&self.key) {
+        let mut active = self.client.active.borrow_mut();
+        if let Some(n) = active.get_mut(&self.key) {
             *n = n.saturating_sub(1);
+            if *n == 0 {
+                active.remove(&self.key);
+            }
         }
+        drop(active);
         // Wake the first waiter in priority order; it removes its own entry when polled.
         if let Some(waiters) = self.client.waiters.borrow().get(&self.key) {
             if let Some((_, _, w)) = waiters.iter().min_by_key(|(p, t, _)| (*p, *t)) {
@@ -769,7 +778,44 @@ impl Drop for Ticket<'_> {
                     w.wake_by_ref();
                 }
             }
+            if q.is_empty() {
+                waiters.remove(&self.key);
+            }
         }
+    }
+}
+
+/// Connections kept open for reuse, in the order they became idle, so the first is the one idle
+/// longest. Each host keeps at most PER_HOST, all together at most MAX_IDLE, and one idle for
+/// IDLE_MS is closed; past a cap the connection idle longest goes.
+struct IdlePool<T> {
+    idle: Vec<(String, T, f64)>,
+}
+
+impl<T> Default for IdlePool<T> {
+    fn default() -> Self {
+        IdlePool { idle: Vec::new() }
+    }
+}
+
+impl<T> IdlePool<T> {
+    /// The connection for `key` that became idle last, if one is left.
+    fn take(&mut self, key: &str, now: f64) -> Option<T> {
+        self.idle.retain(|(_, _, since)| now - since < IDLE_MS);
+        let i = self.idle.iter().rposition(|(k, _, _)| k == key)?;
+        Some(self.idle.remove(i).1)
+    }
+
+    fn put(&mut self, key: String, conn: T, now: f64) {
+        self.idle.retain(|(_, _, since)| now - since < IDLE_MS);
+        if self.idle.iter().filter(|(k, _, _)| *k == key).count() >= PER_HOST {
+            let i = self.idle.iter().position(|(k, _, _)| *k == key).unwrap();
+            self.idle.remove(i);
+        }
+        if self.idle.len() >= MAX_IDLE {
+            self.idle.remove(0);
+        }
+        self.idle.push((key, conn, now));
     }
 }
 
@@ -976,6 +1022,49 @@ mod tests {
 
 
     use crate::net::cookies::{MAX_COOKIES, MAX_COOKIE_BYTES, MAX_JAR_BYTES, MAX_SITE_BYTES, MAX_SITE_COOKIES};
+
+    #[test]
+    fn idle_connections_are_capped() {
+        let mut pool = IdlePool::default();
+        for i in 0..10 {
+            pool.put("a".into(), i, 0.0);
+        }
+        assert_eq!(pool.idle.len(), PER_HOST);
+        assert_eq!(pool.take("a", 1.0), Some(9), "the most recently used first");
+        assert_eq!(pool.take("b", 1.0), None);
+        for h in 0..100 {
+            pool.put(format!("h{h}"), 100 + h, 2.0);
+        }
+        // The five left for "a" and h0 to h35 were idle longest.
+        assert_eq!(pool.idle.len(), MAX_IDLE);
+        assert_eq!((pool.take("a", 3.0), pool.take("h35", 3.0), pool.take("h36", 3.0)), (None, None, Some(136)));
+        assert_eq!(pool.take("h50", 2.0 + IDLE_MS), None, "closed after IDLE_MS");
+        assert!(pool.idle.is_empty());
+    }
+
+    #[test]
+    fn request_slots_leave_nothing_behind() {
+        // Each host has an entry while requests to it run or wait, and none after.
+        use std::future::Future;
+        let client = Client::direct(Policy::public(), None);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        for i in 0..20 {
+            let key = format!("https://h{i}.test:443");
+            let mut slots = vec![];
+            for _ in 0..PER_HOST {
+                let mut slot = Box::pin(client.acquire(&key, "image"));
+                let std::task::Poll::Ready(slot) = slot.as_mut().poll(&mut cx) else { panic!("no free slot") };
+                slots.push(slot);
+            }
+            let mut waiting = Box::pin(client.acquire(&key, "image"));
+            assert!(waiting.as_mut().poll(&mut cx).is_pending());
+            assert_eq!((client.active.borrow()[&key], client.waiters.borrow()[&key].len()), (PER_HOST, 1));
+            drop(waiting);
+            drop(slots);
+        }
+        let (active, waiters) = (client.active.borrow(), client.waiters.borrow());
+        assert!(active.is_empty() && waiters.is_empty(), "{} hosts active, {} with waiters", active.len(), waiters.len());
+    }
 
     fn count(client: &Client) -> usize {
         client.jar.borrow().len()
