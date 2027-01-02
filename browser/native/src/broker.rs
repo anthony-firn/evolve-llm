@@ -484,8 +484,9 @@ impl TextLimit {
     }
 }
 
-/// A `document.cookie` write from a renderer. The client ignores writes over an HttpOnly cookie
-/// and, past its caps, new cookies.
+/// A `document.cookie` write from a renderer, taken as a script's: the client refuses one that
+/// would replace, expire or shadow an HttpOnly cookie, and it never pushes an HttpOnly cookie out
+/// of the jar to make room (`evolve_browser::net::cookies`).
 fn set_cookie(client: &Client, url: &Url, value: &str) {
     if on_the_web(url) {
         client.set_script_cookie(url, value);

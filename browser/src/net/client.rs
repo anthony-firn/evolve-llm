@@ -322,7 +322,7 @@ impl Client {
     }
 
     pub fn script_cookies(&self, url: &Url) -> String {
-        self.jar.borrow().cookies(url, Api::Script, |_| true).join("; ")
+        self.jar.borrow_mut().cookies(url, Api::Script, |_| true).join("; ")
     }
 
     pub fn set_script_cookie(&self, url: &Url, value: &str) {
@@ -332,7 +332,7 @@ impl Client {
     }
 
     fn cookie_header(&self, url: &Url, initiator: Option<&Url>, ctx: Context) -> Option<String> {
-        let pairs = self.jar.borrow().cookies(url, Api::Http, |c| policy::cookie_allowed(c.same_site(), initiator, url, ctx));
+        let pairs = self.jar.borrow_mut().cookies(url, Api::Http, |c| policy::cookie_allowed(c.same_site(), initiator, url, ctx));
         (!pairs.is_empty()).then(|| pairs.join("; "))
     }
 
@@ -841,23 +841,27 @@ mod tests {
         for i in 0..MAX_COOKIES + 10 {
             client.set_script_cookie(&site(i), "a=1");
         }
+        // Each is a site of its own: past the cap the least recently used go, and new ones stay.
         assert_eq!(count(&client), MAX_COOKIES);
-        assert_eq!(client.script_cookies(&site(MAX_COOKIES)), "", "past the cap new cookies are ignored");
+        assert_eq!(client.script_cookies(&site(MAX_COOKIES + 9)), "a=1", "a new cookie is not refused");
+        assert_eq!((client.script_cookies(&site(9)).as_str(), client.script_cookies(&site(10)).as_str()), ("", "a=1"));
         // Cookies already there can still be replaced or removed, and a removed one makes room.
-        client.set_script_cookie(&site(0), "a=2");
-        assert_eq!(client.script_cookies(&site(0)), "a=2");
-        client.set_script_cookie(&site(1), "a=; Max-Age=0");
-        assert_eq!(client.script_cookies(&site(1)), "");
+        client.set_script_cookie(&site(10), "a=2");
+        assert_eq!(client.script_cookies(&site(10)), "a=2");
+        client.set_script_cookie(&site(11), "a=; Max-Age=0");
+        assert_eq!(client.script_cookies(&site(11)), "");
         let head = ResponseHead { status: 200, reason: "OK".into(), headers: vec![("Set-Cookie".into(), "b=1".into())] };
         client.store_cookies(&site(MAX_COOKIES + 20), &head);
         assert_eq!(client.script_cookies(&site(MAX_COOKIES + 20)), "b=1");
         assert_eq!(count(&client), MAX_COOKIES);
+        assert_eq!(client.script_cookies(&site(12)), "a=1", "the removed cookie made room");
         // A cookie over 4096 bytes is ignored, whoever sets it.
         let big = format!("c={}", "x".repeat(MAX_COOKIE_BYTES));
-        client.set_script_cookie(&site(0), &big);
-        client.store_cookies(&site(0), &ResponseHead { headers: vec![("Set-Cookie".into(), big.clone())], ..head.clone() });
-        assert_eq!(client.script_cookies(&site(0)), "a=2");
-        // And the total size: 4000-byte cookies fill 4 MB after about a thousand.
+        client.set_script_cookie(&site(10), &big);
+        client.store_cookies(&site(10), &ResponseHead { headers: vec![("Set-Cookie".into(), big.clone())], ..head.clone() });
+        assert_eq!(client.script_cookies(&site(10)), "a=2");
+        // And the total size: 4000-byte cookies fill 4 MB after about a thousand, and the newest
+        // stay.
         let client = Client::direct(Policy::public(), None);
         let value = format!("d={}", "y".repeat(4000));
         for i in 0..1100 {
@@ -865,9 +869,113 @@ mod tests {
         }
         let bytes = client.jar.borrow().bytes();
         assert!(bytes <= MAX_JAR_BYTES && count(&client) < 1100, "{bytes}");
+        assert_eq!((client.script_cookies(&site(0)).as_str(), client.script_cookies(&site(1099)).as_str()), ("", value.as_str()));
+    }
+    #[test]
+    fn one_site_cannot_push_another_sites_cookies_out() {
+        // A page on one site sets as many cookies as the whole jar holds. Another site's login
+        // cookies, set before and after, are kept and sent.
+        let client = Client::direct(Policy::public(), None);
+        client.store_cookies(&url("https://bank.test/"), &set_cookie(&["old=1; Path=/; HttpOnly; Secure"]));
+        let evil = url("https://evil.test/");
+        for i in 0..MAX_COOKIES {
+            client.set_script_cookie(&evil, &format!("c{i}=1; Max-Age=31536000"));
+        }
+        client.store_cookies(&url("https://bank.test/"), &set_cookie(&["sid=login; Path=/; HttpOnly; Secure"]));
+        assert_eq!(sent(&client, "https://bank.test/"), "old=1; sid=login");
+        let kept = client.script_cookies(&evil);
+        assert_eq!(kept.split("; ").count(), MAX_SITE_COOKIES);
+        assert!(kept.ends_with(&format!("; c{}=1", MAX_COOKIES - 1)), "the newest stay");
     }
 
-    use crate::net::cookies::{MAX_COOKIES, MAX_COOKIE_BYTES, MAX_JAR_BYTES};
+    #[test]
+    fn a_site_over_its_cap_loses_its_least_recently_used_cookie() {
+        let client = Client::direct(Policy::public(), None);
+        let page = url("https://a.test/");
+        client.set_script_cookie(&page, "first=1; Path=/keep");
+        for i in 0..MAX_SITE_COOKIES - 1 {
+            client.set_script_cookie(&page, &format!("o{i}=1; Path=/other"));
+        }
+        // Sent with a request, the first cookie is now used more recently than the others.
+        assert_eq!(sent(&client, "https://a.test/keep"), "first=1");
+        client.set_script_cookie(&page, "new=1; Path=/other");
+        assert_eq!(count(&client), MAX_SITE_COOKIES);
+        assert_eq!(sent(&client, "https://a.test/keep"), "first=1");
+        let other = sent(&client, "https://a.test/other");
+        assert!(other.starts_with("o1=1; ") && other.ends_with("; new=1") && !other.contains("o0="), "{other}");
+        // Cookies without Secure go first.
+        let client = Client::direct(Policy::public(), None);
+        client.set_script_cookie(&page, "s=1; Secure");
+        for i in 0..MAX_SITE_COOKIES {
+            client.set_script_cookie(&page, &format!("p{i}=1"));
+        }
+        assert!(client.script_cookies(&page).starts_with("s=1; p1=1; "));
+        // A page's script never pushes out an HttpOnly cookie.
+        let client = Client::direct(Policy::public(), None);
+        client.store_cookies(&page, &set_cookie(&["sid=1; HttpOnly"]));
+        for i in 0..MAX_SITE_COOKIES * 2 {
+            client.set_script_cookie(&page, &format!("p{i}=1"));
+        }
+        assert_eq!(count(&client), MAX_SITE_COOKIES);
+        assert!(sent(&client, "https://a.test/").starts_with("sid=1; "));
+        // Nor does a page on plain HTTP push out a Secure cookie: with nothing else to push out,
+        // its cookie is refused.
+        let client = Client::direct(Policy::public(), None);
+        for i in 0..MAX_SITE_COOKIES {
+            client.store_cookies(&page, &set_cookie(&[&format!("s{i}=1; Secure")]));
+        }
+        client.store_cookies(&url("http://a.test/"), &set_cookie(&["plain=1"]));
+        assert_eq!((count(&client), sent(&client, "http://a.test/").as_str()), (MAX_SITE_COOKIES, ""));
+        // A site also keeps at most MAX_SITE_BYTES.
+        let client = Client::direct(Policy::public(), None);
+        let value = "v".repeat(4000);
+        for i in 0..100 {
+            client.set_script_cookie(&page, &format!("b{i}={value}"));
+        }
+        let all = client.script_cookies(&page);
+        assert!(all.len() <= MAX_SITE_BYTES && count(&client) < 100 && all.ends_with(&format!("b99={value}")), "{}", count(&client));
+    }
+
+    #[test]
+    fn at_the_global_cap_the_least_recently_used_cookies_go() {
+        let client = Client::direct(Policy::public(), None);
+        let site = |i: usize| url(&format!("https://s{i}.test/"));
+        for i in 0..MAX_COOKIES {
+            client.store_cookies(&site(i), &set_cookie(&["a=1"]));
+        }
+        assert_eq!(sent(&client, "https://s0.test/"), "a=1");
+        client.store_cookies(&site(MAX_COOKIES), &set_cookie(&["a=1"]));
+        assert_eq!(count(&client), MAX_COOKIES);
+        assert_eq!(sent(&client, &format!("https://s{MAX_COOKIES}.test/")), "a=1", "a new cookie is not refused");
+        assert_eq!(sent(&client, "https://s0.test/"), "a=1", "used recently");
+        assert_eq!(sent(&client, "https://s1.test/"), "", "the least recently used");
+        // A page's script cannot push out an HttpOnly cookie there either, a server's header can.
+        let client = Client::direct(Policy::public(), None);
+        client.store_cookies(&url("https://bank.test/"), &set_cookie(&["sid=1; HttpOnly"]));
+        for i in 1..MAX_COOKIES {
+            client.store_cookies(&site(i), &set_cookie(&["a=1"]));
+        }
+        client.set_script_cookie(&url("https://evil.test/"), "e=1");
+        assert_eq!(sent(&client, "https://s1.test/"), "", "the least recently used cookie a script may push out");
+        client.store_cookies(&url("https://evil.test/"), &set_cookie(&["f=1"]));
+        assert_eq!(sent(&client, "https://bank.test/"), "", "a server's header pushes out the least recently used one");
+        assert_eq!(count(&client), MAX_COOKIES);
+    }
+
+    #[test]
+    fn a_saved_jar_over_the_caps_is_cut_down_when_loaded() {
+        // A jar saved before the per-site cap (the web panel keeps it across restarts), in the
+        // format it was saved in: one site's cookies filling the jar, and another site's login.
+        let cookie = |name: &str, domain: &str, flags: &str| format!(r#"{{"raw_cookie":"{name}=1{flags}","path":["/",true],"domain":{{"HostOnly":"{domain}"}},"expires":"SessionEnd"}}"#);
+        let mut list: Vec<String> = (0..MAX_COOKIES - 1).map(|i| cookie(&format!("c{i}"), "evil.test", "; Path=/")).collect();
+        list.push(cookie("sid", "bank.test", "; HttpOnly; Secure; Path=/"));
+        let client = Client::direct(Policy::public(), Some(&format!("[{}]", list.join(","))));
+        assert_eq!(sent(&client, "https://bank.test/"), "sid=1");
+        assert_eq!(client.script_cookies(&url("https://evil.test/")).split("; ").count(), MAX_SITE_COOKIES);
+    }
+
+
+    use crate::net::cookies::{MAX_COOKIES, MAX_COOKIE_BYTES, MAX_JAR_BYTES, MAX_SITE_BYTES, MAX_SITE_COOKIES};
 
     fn count(client: &Client) -> usize {
         client.jar.borrow().len()

@@ -70,10 +70,12 @@ class Browser {
 
 `cookiesJson()` is a JSON array with one object per cookie: the fields `cookie_store` saves
 (`raw_cookie`, `path`, `domain`, `expires`, where `domain` is `{"HostOnly": host}` for a cookie set
-without a Domain attribute) and `created`, a number that orders the cookies by when they were
-first set. A jar saved before `created` existed still loads, its cookies counted as created in the
-order they are listed. Cookies the jar would refuse now (expired ones, a `__Host-` or `__Secure-`
-cookie without what its prefix needs, a Domain cookie for a public suffix) are dropped on load.
+without a Domain attribute), and `created` and `used`, numbers that order the cookies by when
+they were first set and last set, sent or read by a script. A jar saved before these existed still
+loads, its cookies counted as created and used in the order they are listed. Cookies the jar would
+refuse now (expired ones, a `__Host-` or `__Secure-` cookie without what its prefix needs, a
+Domain cookie for a public suffix) are dropped on load, and the per-site and total caps apply as
+the rest are added back in the order they were created.
 
 ## 2. Engine events (`takeEvents()`), tagged by `type`
 

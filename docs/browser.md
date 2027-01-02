@@ -318,7 +318,12 @@ question unanswered and 256 MB of replies and window input it has not read yet. 
 most 64 MB each, the engine's limit. The broker reads one message from it at a time. The window
 keeps at most 16 MB of page events it has not shown yet and drops the rest, and console messages,
 dialogs and errors past 100 a second are dropped with a count on stderr. The cookie jar keeps at
-most 3000 cookies of 4 MB together and ignores a cookie over 4096 bytes. In the worst case one
+most 180 cookies of 256 KB together for each site (registrable domain) and 3000 cookies of 4 MB
+in all, and ignores a cookie over 4096 bytes. To make room for a new cookie, a site over its cap
+loses its own least recently used cookies, those without Secure first, and a full jar loses the
+least recently used cookies of any site. A cookie a script sets never pushes out an HttpOnly one,
+and a cookie from a page on plain HTTP never pushes out a Secure one: when nothing else can go,
+that cookie is refused. In the worst case one
 renderer can make the broker hold about 1.6 GB, mostly 16 replies of 64 MB still arriving from the
 network. A renderer that sends what no honest one would, crashes, is stopped by the sandbox or
 goes past one of these limits is ended and replaced by a new one with the stopped page, and the
@@ -336,7 +341,11 @@ sandboxed.
 What it does not stop yet. A page that takes over its renderer can ask the broker for any public
 address with that site's cookies and read the replies, name any page as the one that started a
 request, read the cookies scripts may read for any site, set cookies for any site (not HttpOnly
-ones, and it cannot replace those) and report a false address or title. The renderer stays for
+ones, and it cannot replace or push out those) and report a false address or title. Any page,
+taken over or not, can still push other sites' least recently used cookies out of the jar,
+HttpOnly ones included, by loading from at least 16 sites whose servers set cookies (16 sites of
+256 KB fill the 4 MB; by count it takes 17). Each name under a suffix on the public suffix list,
+such as a hosting service's, is a site of its own, so a determined page can do this. The renderer stays for
 the window's later pages, typed addresses included, so a page that takes it over sees and
 controls every page opened in that window after it, until that renderer ends. It can use as much
 CPU and memory in its own process as your user may, since no limit is set on it yet, and make the

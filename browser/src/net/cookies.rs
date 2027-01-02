@@ -13,6 +13,12 @@
 //!   HttpOnly cookie or set one, nor set a cookie with the name of an HttpOnly cookie by the same
 //!   test, so it can neither replace or expire one nor put a cookie beside it that a request
 //!   under its path would list before it.
+//! - Each site (registrable domain, from the public suffix list) keeps at most
+//!   MAX_SITE_COOKIES cookies of MAX_SITE_BYTES, and the jar MAX_COOKIES of MAX_JAR_BYTES. To
+//!   make room for a new cookie a site over its cap loses its own least recently used cookies,
+//!   those without Secure first, and a full jar the least recently used cookies of any site. A
+//!   script's cookie never pushes out an HttpOnly one, nor a cookie from a page that is not secure
+//!   a Secure one: when nothing else can go, that cookie is refused.
 //!
 //! Parsing, domain and path matching and expiry come from the `cookie_store` crate. The jar keeps
 //! the cookies itself, because `cookie_store` leaves the host-only flag out of a cookie's
@@ -33,56 +39,69 @@ pub enum Api {
     Script,
 }
 
-/// RFC 6265bis ignores a cookie whose name and value together pass 4096 bytes. The jar keeps at
-/// most MAX_COOKIES cookies of at most MAX_JAR_BYTES together, so neither a page nor the native
-/// shell's renderer process (which may set cookies for any site once a page takes it over) can
-/// grow it without limit. Past the caps new cookies are ignored; cookies already there can still
-/// be replaced or removed.
+/// RFC 6265bis ignores a cookie whose name and value together pass 4096 bytes.
 pub const MAX_COOKIE_BYTES: usize = 4096;
+/// The jar keeps at most MAX_COOKIES cookies of at most MAX_JAR_BYTES together, so neither a page
+/// nor the native shell's renderer process (which may set cookies for any site once a page takes
+/// it over) can grow it without limit.
 pub const MAX_COOKIES: usize = 3000;
 pub const MAX_JAR_BYTES: usize = 4 << 20;
+/// What one site keeps, as other browsers do (about 180 cookies), so one site cannot fill the jar
+/// and push out other sites' cookies. Filling it takes at least 17 sites by count and 16 by size.
+pub const MAX_SITE_COOKIES: usize = 180;
+pub const MAX_SITE_BYTES: usize = 256 << 10;
 
 struct Entry {
     cookie: Cookie<'static>,
-    /// When it was first set, as the jar counts time
+    /// Its registrable domain, which the per-site caps count by
+    site: String,
+    /// What the caps count: name, value, domain and path
+    bytes: usize,
+    /// When it was first set and when it was last set, sent or read by a script, as the jar
+    /// counts time
     created: u64,
+    used: u64,
 }
 
 #[derive(Default)]
 pub struct Jar {
     entries: Vec<Entry>,
-    /// Counts the jar's operations: the order cookies were created in.
+    /// Their `bytes` together
+    bytes: usize,
+    /// Counts the jar's operations: the order cookies were created and used in.
     clock: u64,
 }
 
 impl Jar {
     /// A jar saved by `to_json`, or by this program before it kept its own jar (the format of
     /// `cookie_store`, which has the host-only flag as the domain's `HostOnly` or `Suffix` tag).
-    /// Cookies such a jar has no creation time for count as created in the order they are listed.
-    /// Cookies the rules here would refuse now, and expired ones, are left out. None when it does
+    /// Cookies such a jar has no creation or use time for count as created and used in the order
+    /// they are listed. Cookies the rules here would refuse now, and expired ones, are left out,
+    /// and the caps apply as cookies are added in the order they were created. None when it does
     /// not parse.
     pub fn load(json: &str) -> Option<Jar> {
         let list: Vec<serde_json::Value> = serde_json::from_str(json).ok()?;
         let mut entries = Vec::new();
         for (i, mut value) in list.into_iter().enumerate() {
-            let created = value.as_object_mut().and_then(|o| o.remove("created")).and_then(|n| n.as_u64()).unwrap_or(i as u64);
+            let mut time = |key: &str| value.as_object_mut().and_then(|o| o.remove(key)).and_then(|n| n.as_u64());
+            let (created, used) = (time("created").unwrap_or(i as u64), time("used"));
             if let Ok(cookie) = serde_json::from_value::<Cookie<'static>>(value) {
                 if storable(&cookie) {
-                    entries.push(Entry { cookie, created });
+                    entries.push(Entry::new(cookie, created, used.unwrap_or(created)));
                 }
             }
         }
         entries.sort_by_key(|e| e.created);
-        let mut jar = Jar { clock: entries.last().map_or(0, |e| e.created + 1), entries: vec![] };
+        let clock = entries.iter().map(|e| e.created.max(e.used) + 1).max().unwrap_or(0);
+        let mut jar = Jar { clock, ..Jar::default() };
         for entry in entries {
-            if jar.fits(&entry.cookie, None) {
-                jar.entries.push(entry);
-            }
+            jar.admit(entry, |_| true);
         }
         Some(jar)
     }
 
-    /// Every cookie that has not expired, session cookies included, with its creation time.
+    /// Every cookie that has not expired, session cookies included, with its creation and use
+    /// times.
     pub fn to_json(&self) -> String {
         let now = OffsetDateTime::now_utc();
         let mut list = Vec::new();
@@ -90,6 +109,7 @@ impl Jar {
             if let Ok(mut value) = serde_json::to_value(&e.cookie) {
                 if let Some(o) = value.as_object_mut() {
                     o.insert("created".into(), e.created.into());
+                    o.insert("used".into(), e.used.into());
                 }
                 list.push(value);
             }
@@ -99,6 +119,7 @@ impl Jar {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.bytes = 0;
     }
 
     pub fn len(&self) -> usize {
@@ -112,7 +133,7 @@ impl Jar {
     /// The bytes the caps count, for all cookies together.
     #[cfg(test)]
     pub fn bytes(&self) -> usize {
-        self.entries.iter().map(|e| cookie_bytes(&e.cookie)).sum()
+        self.bytes
     }
 
     /// A cookie that has not expired, by domain, path and name, host-only or not.
@@ -139,50 +160,80 @@ impl Jar {
         if blocked {
             return false;
         }
-        let old = self.entries.iter().position(|e| same(&e.cookie, &new));
+        // It replaces the cookie it names and keeps that one's creation time, or removes it when
+        // it has expired.
+        let old = self.entries.iter().position(|e| same(&e.cookie, &new)).map(|i| self.remove(i));
         if new.expires.expires_by(&now) {
-            // It removes the cookie it names, or is ignored.
-            return old.map(|i| self.entries.remove(i)).is_some();
+            return old.is_some();
         }
-        if !self.fits(&new, old) {
+        let tick = self.tick();
+        let entry = Entry::new(new, old.as_ref().map_or(tick, |e| e.created), tick);
+        self.admit(entry, |e| !guarded(&e.cookie)) || old.is_some()
+    }
+
+    fn remove(&mut self, i: usize) -> Entry {
+        let e = self.entries.remove(i);
+        self.bytes -= e.bytes;
+        e
+    }
+
+    /// Add `entry`, making room within the caps. Expired cookies go first. A site over
+    /// MAX_SITE_COOKIES or MAX_SITE_BYTES then loses its own least recently used cookies, those
+    /// without Secure before those with it (RFC 6265bis's order), and a jar over MAX_COOKIES or
+    /// MAX_JAR_BYTES the least recently used cookies of any site. Only cookies `may_go` accepts
+    /// are pushed out: not an HttpOnly cookie for a script's cookie, nor a Secure one for a cookie
+    /// from a page on plain HTTP, as those could not remove them any other way. False, and nothing
+    /// but expired cookies removed, when those cannot make room.
+    fn admit(&mut self, entry: Entry, may_go: impl Fn(&Entry) -> bool) -> bool {
+        let usage = |jar: &Jar, pick: &dyn Fn(&Entry) -> bool| jar.entries.iter().filter(|e| pick(e)).fold((0, 0), |(n, b), e| (n + 1, b + e.bytes));
+        let of_site = |e: &Entry| e.site == entry.site;
+        let site_full = |jar: &Jar| {
+            let (count, bytes) = usage(jar, &of_site);
+            count >= MAX_SITE_COOKIES || bytes + entry.bytes > MAX_SITE_BYTES
+        };
+        let jar_full = |jar: &Jar| jar.entries.len() >= MAX_COOKIES || jar.bytes + entry.bytes > MAX_JAR_BYTES;
+        if site_full(self) || jar_full(self) {
+            let now = OffsetDateTime::now_utc();
+            while let Some(i) = self.entries.iter().position(|e| e.cookie.expires.expires_by(&now)) {
+                self.remove(i);
+            }
+        }
+        // Whether pushing out every cookie that may go would make room, before any goes.
+        let room = |all: (usize, usize), free: (usize, usize), count: usize, bytes: usize| all.0 - free.0 < count && all.1 - free.1 + entry.bytes <= bytes;
+        let site_free = |e: &Entry| of_site(e) && may_go(e);
+        if !room(usage(self, &of_site), usage(self, &site_free), MAX_SITE_COOKIES, MAX_SITE_BYTES) || !room(usage(self, &|_| true), usage(self, &may_go), MAX_COOKIES, MAX_JAR_BYTES) {
             return false;
         }
-        // Dropping expired cookies may have moved it.
-        let old = self.entries.iter().position(|e| same(&e.cookie, &new));
-        let created = match old {
-            Some(i) => self.entries.remove(i).created,
-            None => self.tick(),
-        };
-        self.entries.push(Entry { cookie: new, created });
+        while site_full(self) {
+            let Some(i) = self.least_used(&site_free, true) else { return false };
+            self.remove(i);
+        }
+        while jar_full(self) {
+            let Some(i) = self.least_used(&may_go, false) else { return false };
+            self.remove(i);
+        }
+        self.bytes += entry.bytes;
+        self.entries.push(entry);
         true
     }
 
-    /// Whether `new` fits within the caps in place of the entry at `old`. Expired cookies stay
-    /// until something removes them, so a full jar drops those first.
-    fn fits(&mut self, new: &Cookie, old: Option<usize>) -> bool {
-        let fits = |jar: &Jar, old: Option<usize>| {
-            let others = jar.entries.iter().enumerate().filter(|(i, _)| Some(*i) != old);
-            let (count, bytes) = others.fold((0, 0), |(n, b), (_, e)| (n + 1, b + cookie_bytes(&e.cookie)));
-            count < MAX_COOKIES && bytes + cookie_bytes(new) <= MAX_JAR_BYTES
-        };
-        if fits(self, old) {
-            return true;
-        }
-        let now = OffsetDateTime::now_utc();
-        self.entries.retain(|e| !e.cookie.expires.expires_by(&now));
-        let old = self.entries.iter().position(|e| same(&e.cookie, new));
-        fits(self, old)
+    /// The least recently used of the cookies `pick` accepts, the older one when two were used
+    /// together, and with `secure_last` those without Secure first.
+    fn least_used(&self, pick: impl Fn(&Entry) -> bool, secure_last: bool) -> Option<usize> {
+        let entries = self.entries.iter().enumerate().filter(|(_, e)| pick(e));
+        entries.min_by_key(|(_, e)| (secure_last && e.cookie.secure() == Some(true), e.used, e.created)).map(|(i, _)| i)
     }
 
     /// `name=value` for each cookie a request to `url` (Api::Http) or a script on it (Api::Script)
     /// gets and `keep` accepts (SameSite), in Cookie header order: longer paths first, then the
-    /// older cookie first.
-    pub fn cookies(&self, url: &Url, api: Api, keep: impl Fn(&Cookie<'static>) -> bool) -> Vec<String> {
+    /// older cookie first. They count as used now.
+    pub fn cookies(&mut self, url: &Url, api: Api, keep: impl Fn(&Cookie<'static>) -> bool) -> Vec<String> {
         let now = OffsetDateTime::now_utc();
         let secure = secure(url);
-        let mut hits: Vec<&Entry> = self
+        let tick = self.tick();
+        let mut hits: Vec<&mut Entry> = self
             .entries
-            .iter()
+            .iter_mut()
             .filter(|e| {
                 let c = &e.cookie;
                 !c.expires.expires_by(&now)
@@ -194,8 +245,30 @@ impl Jar {
             })
             .collect();
         hits.sort_by_key(|e| (Reverse(e.cookie.path.len()), e.created));
-        hits.into_iter().map(|e| format!("{}={}", e.cookie.name(), e.cookie.value())).collect()
+        hits.into_iter()
+            .map(|e| {
+                e.used = tick;
+                format!("{}={}", e.cookie.name(), e.cookie.value())
+            })
+            .collect()
     }
+}
+
+impl Entry {
+    fn new(cookie: Cookie<'static>, created: u64, used: u64) -> Entry {
+        let site = site(&cookie.domain.as_cow().unwrap_or_default());
+        Entry { bytes: cookie_bytes(&cookie), site, cookie, created, used }
+    }
+}
+
+/// The registrable domain of a cookie's domain. An IP address, or a name the public suffix list
+/// has no registrable domain for (a public suffix itself, `localhost`), is a site of its own.
+fn site(domain: &str) -> String {
+    use publicsuffix::Psl;
+    if domain.starts_with('[') || domain.parse::<std::net::Ipv4Addr>().is_ok() {
+        return domain.to_string();
+    }
+    policy::suffix_list().domain(domain.as_bytes()).and_then(|d| std::str::from_utf8(d.as_bytes()).ok().map(str::to_string)).unwrap_or_else(|| domain.to_string())
 }
 
 /// RFC 6265bis ignores a cookie string with a control character other than tab, NUL included.
