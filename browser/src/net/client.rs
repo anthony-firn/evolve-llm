@@ -352,7 +352,7 @@ impl Client {
         if jar.get(&String::from(&cookie.domain), &cookie.path, cookie.name()).is_some_and(|old| old.http_only() == Some(true)) {
             return;
         }
-        if jar.insert(cookie.into_owned(), url).is_ok() {
+        if make_room(&mut jar, &cookie) && jar.insert(cookie.into_owned(), url).is_ok() {
             self.cookies_changed.set(true);
         }
     }
@@ -373,7 +373,8 @@ impl Client {
     fn store_cookies(&self, url: &Url, head: &ResponseHead) {
         let mut jar = self.jar.borrow_mut();
         for value in head.all("set-cookie").filter(|v| cookie_string_allowed(v)) {
-            if jar.parse(value, url).is_ok() {
+            let Ok(cookie) = cookie_store::Cookie::parse(value, url) else { continue };
+            if make_room(&mut jar, &cookie) && jar.insert(cookie.into_owned(), url).is_ok() {
                 self.cookies_changed.set(true);
             }
         }
@@ -850,6 +851,44 @@ fn cookie_string_allowed(s: &str) -> bool {
     !s.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
 }
 
+/// RFC 6265bis ignores a cookie whose name and value together pass 4096 bytes. The jar keeps at
+/// most MAX_COOKIES cookies of at most MAX_JAR_BYTES together, so neither a page nor the native
+/// shell's renderer process (which may set cookies for any site once a page takes it over) can
+/// grow it without limit. Past the caps new cookies are ignored; cookies already there can still
+/// be replaced or removed.
+const MAX_COOKIE_BYTES: usize = 4096;
+const MAX_COOKIES: usize = 3000;
+const MAX_JAR_BYTES: usize = 4 << 20;
+
+fn cookie_bytes(c: &cookie_store::Cookie) -> usize {
+    c.name().len() + c.value().len() + c.domain.as_cow().map_or(0, |d| d.len()) + AsRef::<str>::as_ref(&c.path).len()
+}
+
+/// Whether `new` may go into `jar` within the caps. Expired cookies stay in the store until
+/// something removes them, so a full jar drops those first.
+fn make_room(jar: &mut cookie_store::CookieStore, new: &cookie_store::Cookie) -> bool {
+    if new.is_expired() {
+        // It removes a cookie that is there, or is ignored.
+        return true;
+    }
+    if new.name().len() + new.value().len() > MAX_COOKIE_BYTES {
+        return false;
+    }
+    let same = |c: &cookie_store::Cookie| c.name() == new.name() && AsRef::<str>::as_ref(&c.path) == AsRef::<str>::as_ref(&new.path) && c.domain.as_cow() == new.domain.as_cow();
+    let fits = |jar: &cookie_store::CookieStore| {
+        let (count, bytes) = jar.iter_any().filter(|c| !same(c)).fold((0, 0), |(n, b), c| (n + 1, b + cookie_bytes(c)));
+        count < MAX_COOKIES && bytes + cookie_bytes(new) <= MAX_JAR_BYTES
+    };
+    if fits(jar) {
+        return true;
+    }
+    let expired: Vec<(String, String, String)> = jar.iter_any().filter(|c| c.is_expired()).map(|c| (String::from(&c.domain), String::from(&c.path), c.name().to_string())).collect();
+    for (domain, path, name) in &expired {
+        jar.remove(domain, path, name);
+    }
+    fits(jar)
+}
+
 /// HTTPS-only for one hop of `req`. Only the person's own request counts as typed, not where it
 /// redirects.
 fn https_only_hop(req: &FetchRequest, url: &mut Url, hop: usize, exceptions: &mut HashSet<String>) -> Result<(), String> {
@@ -873,5 +912,39 @@ mod tests {
         let mut got: Vec<String> = client.script_cookies(&url).split("; ").map(String::from).collect();
         got.sort();
         assert_eq!(got, ["a=1", "b=2"]);
+    }
+
+    #[test]
+    fn the_cookie_jar_is_capped() {
+        let client = Client::direct(Policy::public(), None);
+        let site = |i: usize| Url::parse(&format!("https://s{i}.test/")).unwrap();
+        for i in 0..MAX_COOKIES + 10 {
+            client.set_script_cookie(&site(i), "a=1");
+        }
+        assert_eq!(client.jar.borrow().iter_any().count(), MAX_COOKIES);
+        assert_eq!(client.script_cookies(&site(MAX_COOKIES)), "", "past the cap new cookies are ignored");
+        // Cookies already there can still be replaced or removed, and a removed one makes room.
+        client.set_script_cookie(&site(0), "a=2");
+        assert_eq!(client.script_cookies(&site(0)), "a=2");
+        client.set_script_cookie(&site(1), "a=; Max-Age=0");
+        assert_eq!(client.script_cookies(&site(1)), "");
+        let head = ResponseHead { status: 200, reason: "OK".into(), headers: vec![("Set-Cookie".into(), "b=1".into())] };
+        client.store_cookies(&site(MAX_COOKIES + 20), &head);
+        assert_eq!(client.script_cookies(&site(MAX_COOKIES + 20)), "b=1");
+        assert_eq!(client.jar.borrow().iter_any().count(), MAX_COOKIES);
+        // A cookie over 4096 bytes is ignored, whoever sets it.
+        let big = format!("c={}", "x".repeat(MAX_COOKIE_BYTES));
+        client.set_script_cookie(&site(0), &big);
+        client.store_cookies(&site(0), &ResponseHead { headers: vec![("Set-Cookie".into(), big.clone())], ..head.clone() });
+        assert_eq!(client.script_cookies(&site(0)), "a=2");
+        // And the total size: 4000-byte cookies fill 4 MB after about a thousand.
+        let client = Client::direct(Policy::public(), None);
+        let value = format!("d={}", "y".repeat(4000));
+        for i in 0..1100 {
+            client.set_script_cookie(&site(i), &value);
+        }
+        let jar = client.jar.borrow();
+        let bytes: usize = jar.iter_any().map(cookie_bytes).sum();
+        assert!(bytes <= MAX_JAR_BYTES && jar.iter_any().count() < 1100, "{bytes}");
     }
 }
