@@ -904,6 +904,12 @@ fn fetch(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
                 let k = pair.get(0, ctx)?.to_string(ctx)?.to_std_string_lossy();
                 let v = pair.get(1, ctx)?.to_string(ctx)?.to_std_string_lossy();
                 let v = v.trim_matches([' ', '\t', '\r', '\n']).to_string();
+                // Headers pages may not set are dropped without a word, as the Fetch standard's
+                // Headers does, before the check below could throw for them: the prelude joins
+                // two Set-Cookie headers with a line break.
+                if crate::net::policy::forbidden_request_header(&k, &v) {
+                    continue;
+                }
                 if !http::is_token(&k) || !http::valid_header_value(&v) {
                     return Err(JsNativeError::typ().with_message("Failed to fetch: invalid header").into());
                 }
@@ -912,6 +918,11 @@ fn fetch(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
         }
     }
     let body_arg = args.get_or_undefined(4);
+    // The prelude refuses this too, but page code can change what it checks with (a replaced
+    // String.prototype.toUpperCase leaves "get" as it is).
+    if matches!(method.as_str(), "GET" | "HEAD") && !body_arg.is_null_or_undefined() {
+        return Err(JsNativeError::typ().with_message("Failed to fetch: a GET or HEAD request cannot have a body").into());
+    }
     let body = if body_arg.is_null_or_undefined() {
         vec![]
     } else if let Some(obj) = body_arg.as_object().filter(|o| o.is::<boa_engine::builtins::typed_array::TypedArray>()) {
@@ -934,7 +945,7 @@ fn fetch(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
     let req = FetchRequest {
         url: target,
         method,
-        headers: headers.into_iter().filter(|(k, v)| !crate::net::policy::forbidden_request_header(k, v)).collect(),
+        headers,
         body,
         initiator: Some(base),
         mode: Mode::Cors,

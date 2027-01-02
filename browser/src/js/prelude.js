@@ -1374,7 +1374,9 @@
       }
       const len = chunks.reduce((n, c) => n + c.length, 0); const out = new Uint8Array(len); let o = 0;
       for (const c of chunks) { out.set(c, o); o += c.length; }
-      this._bytes = out; this.type = String(opts.type || '').toLowerCase();
+      // The File API empties a type with characters outside U+0020 to U+007E, so a line break
+      // in it cannot reach a Content-Type header.
+      const type = String(opts.type || ''); this._bytes = out; this.type = /^[\x20-\x7e]*$/.test(type) ? type.toLowerCase() : '';
     }
     get size() { return this._bytes.length; }
     text() { return Promise.resolve(H.decode(this._bytes, 'utf-8')); }

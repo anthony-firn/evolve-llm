@@ -608,3 +608,37 @@ fn import_meta_and_blob_scripts() {
     assert_eq!(t.eval("window.meta"), "\"https://a.test/assets/main.js|https://a.test/assets/chunk.js\"", "{:?}", t.console());
     assert_eq!(t.eval("window.fromBlob"), "\"yes\"");
 }
+
+#[test]
+fn the_host_refuses_a_get_body_and_drops_forbidden_headers_without_throwing() {
+    let mut t = h();
+    t.site.add("https://a.test/", "text/html", "<p>x</p>");
+    for path in ["get", "head", "cookie", "beacon"] {
+        t.site.add(&format!("https://a.test/{path}"), "text/plain", "ok");
+    }
+    t.open("https://a.test/");
+    // Page code can replace the string methods the prelude checks the method with, so the host
+    // checks again. Two Set-Cookie headers are joined with a line break, and a Blob type can hold
+    // one too: neither may make the request throw.
+    t.eval(
+        "(async () => { const out = []; const up = String.prototype.toUpperCase; \
+         const attempt = async (f) => { try { const r = await f(); out.push(r === true ? 'true' : 'sent'); } catch (e) { out.push(e.name); } }; \
+         String.prototype.toUpperCase = function () { return String(this); }; \
+         await attempt(() => fetch('/get', { method: 'get', body: 'secret' })); \
+         await attempt(() => fetch('/head', { method: 'head', body: 'secret' })); \
+         String.prototype.toUpperCase = up; \
+         await attempt(() => fetch('/cookie', { headers: [['Set-Cookie', 'a=1'], ['Set-Cookie', 'b=2'], ['X-Ok', '1']] })); \
+         await attempt(() => navigator.sendBeacon('/beacon', new Blob(['hi'], { type: 'text/plain' + String.fromCharCode(13, 10) + 'X-Injected: 1' }))); \
+         window.out = out.join(); })()",
+    );
+    assert_eq!(t.eval("window.out"), "\"TypeError,TypeError,sent,true\"", "{:?}", t.console());
+    let requests = t.site.requests.borrow();
+    let find = |path: &str| requests.iter().find(|r| r.url.path() == path);
+    assert!(find("/get").is_none() && find("/head").is_none());
+    let cookie = find("/cookie").expect("the request with Set-Cookie headers");
+    assert!(cookie.headers.iter().any(|(k, v)| k == "x-ok" && v == "1"), "{:?}", cookie.headers);
+    assert!(!cookie.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("set-cookie")), "{:?}", cookie.headers);
+    let beacon = find("/beacon").expect("the beacon");
+    assert_eq!((beacon.method.as_str(), beacon.body.as_slice()), ("POST", &b"hi"[..]));
+    assert!(!beacon.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type") || k.eq_ignore_ascii_case("x-injected")), "{:?}", beacon.headers);
+}
