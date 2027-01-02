@@ -1085,6 +1085,26 @@ mod tests {
     }
 
     #[test]
+    fn the_site_table_forgets_a_site_with_no_cookies_left() {
+        let client = Client::direct(Policy::public(), None);
+        let sites = |client: &Client| client.jar.borrow().sites();
+        // Its last cookie removed,
+        client.store_cookies(&url("https://a.test/"), &set_cookie(&["x=1"]));
+        client.store_cookies(&url("https://a.test/"), &set_cookie(&["x=; Max-Age=0"]));
+        assert_eq!(sites(&client), 0);
+        // pushed out of a full jar,
+        for i in 0..MAX_COOKIES + 10 {
+            client.store_cookies(&url(&format!("https://s{i}.test/")), &set_cookie(&["a=1"]));
+        }
+        assert_eq!(sites(&client), MAX_COOKIES);
+        // or expired and cleared out to make room.
+        client.store_cookies(&url("https://s20.test/"), &set_cookie(&["a=1; Max-Age=1"]));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        client.store_cookies(&url("https://new.test/"), &set_cookie(&["a=1"]));
+        assert_eq!((sites(&client), count(&client)), (MAX_COOKIES, MAX_COOKIES));
+    }
+
+    #[test]
     fn a_host_with_a_trailing_dot_is_the_same_site() {
         let client = Client::direct(Policy::public(), None);
         for host in ["https://s00.com/", "https://s00.com./"] {

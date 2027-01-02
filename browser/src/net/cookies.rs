@@ -162,6 +162,12 @@ impl Jar {
         self.bytes
     }
 
+    /// The sites the per-site table counts cookies for.
+    #[cfg(test)]
+    pub fn sites(&self) -> usize {
+        self.sites.len()
+    }
+
     /// A cookie that has not expired, by domain, path and name, host-only or not.
     pub fn get(&self, domain: &str, path: &str, name: &str) -> Option<&Cookie<'static>> {
         self.entries.iter().map(|e| &e.cookie).find(|c| c.domain.as_cow().as_deref() == Some(domain) && &*c.path == path && c.name() == name && !c.is_expired())
