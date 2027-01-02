@@ -574,6 +574,20 @@ fn the_broker_ends_renderers_that_make_it_hold_memory() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// The lines a renderer makes the broker print about its frames and settling are limited like its
+/// text (100 a second), and a headless run prints one text dump however often one is sent.
+#[test]
+fn a_renderer_cannot_flood_stderr_or_stdout_with_status_and_results() {
+    let (out, stdout, stderr) = browser(&["--dump-text", "--size", "1x1", "--renderer-probe", "flood-lines", PAGE], &[]);
+    assert!(out.status.success() && stdout.contains("page text"), "{stderr}");
+    let lines = stderr.lines().filter(|l| l.starts_with("frame ") || l.starts_with("settled ")).count();
+    // 600 sent in well under a second, then the page's own few.
+    assert!((1..=110).contains(&lines), "{lines} lines\n{stderr}");
+    let (out, stdout, stderr) = browser(&["--dump-text", "--renderer-probe", "repeat-results", PAGE], &[]);
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(stdout.matches("repeated").count(), 1, "{stdout}");
+}
+
 /// Addresses a renderer reports reach the terminal and the address strip as the URL parser
 /// wrote them, with control characters percent-encoded, not as the renderer sent them.
 #[test]

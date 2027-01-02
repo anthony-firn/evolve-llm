@@ -180,6 +180,8 @@ struct Renderer {
     typed: Option<Url>,
     last_input: Option<Instant>,
     text: TextLimit,
+    /// Its frame and settled lines on stderr, limited like its text
+    lines: TextLimit,
     reaped: bool,
 }
 
@@ -263,6 +265,17 @@ impl Renderer {
 
     fn recent_input(&self) -> bool {
         self.last_input.is_some_and(|t| t.elapsed() < ACTIVATION)
+    }
+
+    /// Whether one more line about its frames or settling may go to stderr (and the window hear
+    /// that it settled): at most TEXT_PER_SECOND a second, like its text, with a count of those
+    /// dropped.
+    fn status_line(&mut self) -> bool {
+        let (show, dropped) = self.lines.allow(Instant::now());
+        if dropped > 0 {
+            eprintln!("error renderer {} sent {dropped} more frames and settled notices in a second than are shown", self.id);
+        }
+        show
     }
 
     /// Note what the window sends that is the person's own: the address they typed, and input that
@@ -396,7 +409,7 @@ fn launch(id: u32, sandbox: bool, fail: Option<&str>) -> std::io::Result<Rendere
             }
         }
     });
-    Ok(Renderer { id, child, out, held, incoming, fetched, fetched_tx, fetches: vec![], sizes, typed: None, last_input: None, text: TextLimit::new(), reaped: false })
+    Ok(Renderer { id, child, out, held, incoming, fetched, fetched_tx, fetches: vec![], sizes, typed: None, last_input: None, text: TextLimit::new(), lines: TextLimit::new(), reaped: false })
 }
 
 /// Copy a renderer's stderr to ours, line by line, escaped by `clean`, at most 200 lines a second,
@@ -575,13 +588,25 @@ struct Broker {
     /// "Try again".
     last_url: String,
     shot_failed: bool,
-    /// Renderers that ended since a page last settled or the person opened an address.
+    /// Renderers that ended since a page the person asked for last settled or the person opened
+    /// an address.
     ended: u32,
+    /// A page the person asked for (an address, back, forward, reload, a link they clicked, the
+    /// first page) has not settled yet: the next Settled may reset `ended`, once.
+    resettable: bool,
+    /// The headless results taken so far (`Broker::once`).
+    results: Cell<u8>,
 }
+
+/// Headless results the broker takes once per run.
+const SHOT: u8 = 1;
+const SCROLL: u8 = 2;
+const SNAPSHOT: u8 = 4;
+const FINISHED: u8 = 8;
 
 async fn drive(opts: Options, mut rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) {
     let size = (opts.width, opts.height, opts.dpr);
-    let mut b = Broker { opts, ui, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size, last_url: String::new(), shot_failed: false, ended: 0 };
+    let mut b = Broker { opts, ui, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size, last_url: String::new(), shot_failed: false, ended: 0, resettable: false, results: Cell::new(0) };
     let first = b.opts.url.clone();
     let probe = b.opts.probe.take();
     let mut current = b.start(first.as_deref(), probe).await;
@@ -670,8 +695,8 @@ fn retry_url(last: &str) -> &str {
     }
 }
 
-/// Renderers that may end in a row, with no page settling in between, before the broker stops
-/// starting new ones until the person opens an address.
+/// Renderers that may be replaced in a row, with no page the person asked for settling in
+/// between. When one more ends the broker starts no new one until the person opens an address.
 const MAX_ENDED: u32 = 3;
 
 impl Broker {
@@ -746,7 +771,19 @@ impl Broker {
         if next.is_none() && self.opts.headless.is_some() {
             return None;
         }
-        self.start(next.as_deref(), None).await
+        let r = self.start(next.as_deref(), None).await;
+        // The stopped page is the broker's own, not one the person asked for.
+        self.resettable = false;
+        r
+    }
+
+    /// Whether a headless result of this kind is the first of the run. The broker prints one
+    /// screenshot, scroll timing and text dump, and ignores any that come after them or after
+    /// Finished, and any Finished after the first.
+    fn once(&self, kind: u8) -> bool {
+        let seen = self.results.get();
+        self.results.set(seen | kind);
+        seen & (kind | FINISHED) == 0
     }
 
     /// Pass a window command on. Err when the renderer has left too much unread.
@@ -754,7 +791,11 @@ impl Broker {
         self.panics.commands(std::slice::from_ref(&cmd));
         r.input(&cmd);
         match &cmd {
-            Cmd::Navigate(_) => self.last_url = r.typed.as_ref().map(Url::to_string).unwrap_or_default(),
+            Cmd::Navigate(_) => {
+                self.last_url = r.typed.as_ref().map(Url::to_string).unwrap_or_default();
+                self.resettable = true;
+            }
+            Cmd::Back | Cmd::Forward | Cmd::Reload => self.resettable = true,
             Cmd::Resize { width, height, dpr } => {
                 self.size = (*width, *height, *dpr);
                 r.expect_size(device_size(*width, *height, *dpr));
@@ -785,6 +826,10 @@ impl Broker {
                     r.typed = None;
                 }
                 req.user_activated = r.activation(&req);
+                // A link the person clicked (the broker saw the input) is a page they asked for.
+                if req.user_activated && req.mode == Mode::Navigate {
+                    self.resettable = true;
+                }
                 let (client, done) = (self.client.clone(), r.fetched_tx.clone());
                 let task = tokio::task::spawn_local(async move { client.fetch(req).await });
                 r.fetches.retain(|f| !f.is_finished());
@@ -810,7 +855,9 @@ impl Broker {
                 if !r.accept_frame((width, height)) {
                     return Err(format!("sent a {width}x{height} frame, not the size asked for"));
                 }
-                eprintln!("frame {width}x{height} paint {paint_ms:.1} ms");
+                if r.status_line() {
+                    eprintln!("frame {width}x{height} paint {paint_ms:.1} ms");
+                }
                 if let Some(ui) = &self.ui {
                     session::copy_frame(width, height, &rgba, &ui.frame);
                     let _ = ui.proxy.send_event(UiEvent::Frame);
@@ -841,11 +888,17 @@ impl Broker {
                 }
             }
             ToBroker::Settled { secs, timed_out, paints, median_ms } => {
-                self.ended = 0;
-                let settled = session::Settled { secs, timed_out, paints, median_ms };
-                eprintln!("{}", session::settled_line(&settled, self.client.log.borrow().len()));
-                if let Some(ui) = &self.ui {
-                    let _ = ui.proxy.send_event(UiEvent::Settled);
+                // Once per page the window asked for: a renderer that keeps saying it settled
+                // cannot keep the count of renderers that ended in a row down.
+                if std::mem::take(&mut self.resettable) {
+                    self.ended = 0;
+                }
+                if r.status_line() {
+                    let settled = session::Settled { secs, timed_out, paints, median_ms };
+                    eprintln!("{}", session::settled_line(&settled, self.client.log.borrow().len()));
+                    if let Some(ui) = &self.ui {
+                        let _ = ui.proxy.send_event(UiEvent::Settled);
+                    }
                 }
             }
             ToBroker::Shot(shot) => {
@@ -855,14 +908,24 @@ impl Broker {
                         return Err("sent a screenshot of the wrong size".into());
                     }
                 }
-                self.shot_failed = !session::save_screenshot(path, shot.as_ref().map(|(w, h, rgba)| (*w, *h, &rgba[..])));
+                if self.once(SHOT) {
+                    self.shot_failed = !session::save_screenshot(path, shot.as_ref().map(|(w, h, rgba)| (*w, *h, &rgba[..])));
+                }
             }
-            ToBroker::Scroll(s) if headless.is_some_and(|h| h.scroll > 0) => session::print_scroll(&s),
+            ToBroker::Scroll(s) if headless.is_some_and(|h| h.scroll > 0) => {
+                if self.once(SCROLL) {
+                    session::print_scroll(&s);
+                }
+            }
             // print_text escapes it, as for the engine in this process.
-            ToBroker::Snapshot { title, url, text } if headless.is_some_and(|h| h.dump_text) => session::print_text(&title, &url, &text),
+            ToBroker::Snapshot { title, url, text } if headless.is_some_and(|h| h.dump_text) => {
+                if self.once(SNAPSHOT) {
+                    session::print_text(&title, &url, &text);
+                }
+            }
             ToBroker::Scroll(_) | ToBroker::Snapshot { .. } => return Err("sent headless results nobody asked for".into()),
             ToBroker::Finished => match headless {
-                Some(h) if !h.hold => return Ok(Flow::Exit(if self.shot_failed { 1 } else { 0 })),
+                Some(h) if self.once(FINISHED) && !h.hold => return Ok(Flow::Exit(if self.shot_failed { 1 } else { 0 })),
                 Some(_) => {}
                 None => return Err("sent headless results nobody asked for".into()),
             },
@@ -888,13 +951,13 @@ mod tests {
         let (_, incoming) = channel(1);
         let (fetched_tx, fetched) = unbounded_channel();
         let child = Command::new("true").spawn().unwrap();
-        let r = Renderer { id: 1, child, out, held: Rc::default(), incoming, fetched, fetched_tx, fetches: vec![], sizes: Rc::default(), typed: None, last_input: None, text: TextLimit::new(), reaped: false };
+        let r = Renderer { id: 1, child, out, held: Rc::default(), incoming, fetched, fetched_tx, fetches: vec![], sizes: Rc::default(), typed: None, last_input: None, text: TextLimit::new(), lines: TextLimit::new(), reaped: false };
         (r, unread)
     }
 
     fn broker() -> Broker {
         let opts = Options { url: None, javascript: true, width: 800, height: 600, dpr: 1.0, timeout_ms: 1000.0, verbose: false, headless: None, sandbox: true, probe: None, fail: None };
-        Broker { opts, ui: None, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size: (800, 600, 1.0), last_url: String::new(), shot_failed: false, ended: 0 }
+        Broker { opts, ui: None, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size: (800, 600, 1.0), last_url: String::new(), shot_failed: false, ended: 0, resettable: false, results: Cell::new(0) }
     }
 
     #[test]
@@ -971,6 +1034,47 @@ mod tests {
         r.input(&Cmd::Key { kind: "down", key: "Enter".into(), code: "Enter".into(), mods: 0, repeat: false });
         assert!(!r.activation(&nav), "only when the renderer says the person started it");
         let _ = r.kill();
+    }
+
+    #[test]
+    fn only_a_page_the_window_asked_for_resets_the_ended_count() {
+        let (mut b, (mut r, _unread)) = (broker(), renderer());
+        let settled = || ToBroker::Settled { secs: 1.0, timed_out: false, paints: 1, median_ms: 1.0 };
+        b.ended = 2;
+        b.handle(&mut r, settled()).unwrap();
+        assert_eq!(b.ended, 2, "no page the window asked for");
+        b.forward(&mut r, Cmd::Reload).unwrap();
+        b.handle(&mut r, settled()).unwrap();
+        assert_eq!(b.ended, 0);
+        b.ended = 2;
+        b.handle(&mut r, settled()).unwrap();
+        assert_eq!(b.ended, 2, "once per page");
+        let _ = r.kill();
+    }
+
+    #[test]
+    fn headless_results_are_taken_once() {
+        let b = broker();
+        assert!(b.once(SNAPSHOT) && !b.once(SNAPSHOT), "one text dump");
+        assert!(b.once(SCROLL) && b.once(SHOT) && !b.once(SHOT));
+        assert!(b.once(FINISHED) && !b.once(FINISHED), "a second Finished is ignored");
+        let b = broker();
+        assert!(b.once(FINISHED));
+        assert!(!b.once(SNAPSHOT) && !b.once(SCROLL) && !b.once(SHOT), "nothing after Finished");
+    }
+
+    #[test]
+    fn a_dead_renderers_fetches_are_stopped() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let (mut r, _unread) = renderer();
+            let fetch = tokio::task::spawn_local(std::future::pending::<()>());
+            r.fetches.push(fetch.abort_handle());
+            let _ = r.kill();
+            drop(r);
+            let ended = tokio::time::timeout(Duration::from_secs(5), fetch).await;
+            assert!(ended.is_ok_and(|done| done.unwrap_err().is_cancelled()), "the fetch kept running");
+        });
     }
 
     #[test]

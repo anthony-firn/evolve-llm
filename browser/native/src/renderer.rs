@@ -427,6 +427,24 @@ mod probe {
                 }
                 all
             }
+            // Frames of the size a `--size 1x1` run asks for and settled notices, many a second.
+            "flood-lines" => {
+                let mut all = vec![];
+                for _ in 0..300 {
+                    all.extend(ipc::frame_message(1, 1, 0.0, &[255; 4]));
+                    all.extend(ToBroker::Settled { secs: 0.0, timed_out: false, paints: 0, median_ms: 0.0 }.encode());
+                }
+                all
+            }
+            // A headless text dump again and again, then the end of the run.
+            "repeat-results" => {
+                let mut all = vec![];
+                for _ in 0..3 {
+                    all.extend(ToBroker::Snapshot { title: "repeated".into(), url: String::new(), text: "x".into() }.encode());
+                }
+                all.extend(ToBroker::Finished.encode());
+                all
+            }
             // An address with ESC and BEL in it, as a string that was never parsed.
             "send-url-escape" => ToBroker::Event(host::OutEvent::Url { url: "https://a.test/#\u{1b}]52;c;aGk=\u{7}end".into(), can_back: false, can_forward: false }).encode(),
             _ => return None,
