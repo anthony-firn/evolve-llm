@@ -8,11 +8,11 @@
 route to public addresses only and HTTPS-only. It is not for passwords or sign-ins. See
 [docs/browser.md](docs/browser.md#native-window-linux-stage-1).
 
-On Linux pages run in a separate renderer process that locks itself down first (descriptor
-limits, no_new_privs, Landlock and seccomp) and reaches the network, cookies and screen only
-through the window process, which checks every message and bounds what a renderer can make it
-hold, about 1.6 GB at worst. A renderer that misbehaves, crashes or goes past those bounds is
-replaced without taking the window down. If the descriptor limits, no_new_privs or seccomp cannot
+On Linux pages run in a separate renderer process that locks itself down first (descriptor limits,
+no_new_privs, Landlock and seccomp) and reaches the network, cookies and screen only through the
+window process, which checks every message and bounds what a renderer can make it hold, about 1.6 GB
+at worst by an estimate from the code. A renderer that misbehaves, crashes or goes past those bounds
+is replaced without taking the window down. If the descriptor limits, no_new_privs or seccomp cannot
 be applied no page loads. Without Landlock pages load with the other layers and the program says
 they are partly sandboxed. On macOS pages still run unsandboxed, and the program says so.
 

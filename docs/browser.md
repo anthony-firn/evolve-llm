@@ -301,33 +301,42 @@ the renderer
   sockets, starting programs or threads, ptrace and other processes, io_uring, terminal ioctls,
   shared and executable memory.
 
-The broker checks the size of every message before it allocates, decodes it strictly and
-refuses requests for schemes other than http, https, data and about, methods that are not HTTP
-tokens or are CONNECT, TRACE or TRACK, header names that are not tokens and header values with
-line breaks or NUL. It decides by itself whether a navigation is the one the person typed (the
-HTTPS-only exception) and whether the person acted in the last second (Sec-Fetch-User). One
-input counts for one navigation, and a held key's repeats do not count. A frame must have a size the broker asked
-for. Replies never carry `Set-Cookie` headers to the renderer. Addresses the renderer reports are
-parsed and shown as the parser writes them, so control characters in them appear as `%1B` and the
-like. Other text from the renderer reaches the terminal and the window title with control and
-invisible characters shown as escapes such as `\x1b` (see below).
+The broker checks the size of every message before it allocates, decodes it strictly and refuses
+requests for schemes other than http, https, data and about, methods that are not HTTP tokens or are
+CONNECT, TRACE or TRACK, header names that are not tokens and header values with line breaks or NUL.
+It decides by itself whether a navigation is the one the person typed (the HTTPS-only exception) and
+whether the person acted in the last second (Sec-Fetch-User). One input counts for one navigation,
+and a held key's repeats do not count. A click is a press and a release, and each starts the second
+again. A frame must have a size the broker asked for. Replies never carry `Set-Cookie` headers to
+the renderer. Addresses the renderer reports are parsed and shown as the parser writes them, so
+control characters in them appear as `%1B` and the like. Other text from the renderer reaches the
+terminal and the window title with control and invisible characters shown as escapes such as `\x1b`
+(see below).
 
 The broker also bounds what a renderer can make it hold. A renderer may have 16 requests open at
-once, of at most 40 MB together with request bodies of at most 16 MB, one cookie or address
-question unanswered and 256 MB of replies and window input it has not read yet. Replies are at
-most 64 MB each, the engine's limit. The broker reads one message from it at a time. The window
-keeps at most 16 MB of page events it has not shown yet and drops the rest, and console messages,
-dialogs and errors past 100 a second are dropped with a count on stderr. The cookie jar keeps at
-most 180 cookies of 256 KB together for each site (registrable domain) and 3000 cookies of 4 MB
-in all, and ignores a cookie over 4096 bytes. To make room for a new cookie, a site over its cap
-loses its own least recently used cookies, those without Secure first, and a full jar loses the
-least recently used cookies of any site. A cookie a script sets never pushes out an HttpOnly one,
-and a cookie from a page on plain HTTP never pushes out a Secure one: when nothing else can go,
-that cookie is refused. In the worst case one
-renderer can make the broker hold about 1.6 GB, mostly 16 replies of 64 MB still arriving from the
-network. A renderer that sends what no honest one would, crashes, is stopped by the sandbox or
-goes past one of these limits is ended and replaced by a new one with the stopped page, and the
-window keeps running.
+once, of at most 40 MB together with request bodies of at most 16 MB, and one cookie or address
+question unanswered. Replies are at most 64 MB each, the engine's limit, and a request stays open
+until its reply is written to the renderer, so at most 16 replies wait for it. Besides replies, the
+broker keeps at most 256 MB of answers and window input the renderer has not read yet. It checks the
+size of each message from the renderer before reading it. While it handles one message, the next can
+wait decoded and the one after that be read and decoded, about 108 MB at most (more only for frames
+of a window larger than 4K in device pixels). The window keeps at most 16 MB of page events it has
+not shown yet and drops the rest. Console messages, dialogs and errors past 100 a second are dropped
+with a count on stderr, and so are frame and settled lines. These two limits drop messages and do
+not end the renderer. A headless run takes one screenshot, scroll timing and text dump and ignores
+any that come again or after the end of the run. The cookie jar keeps at most 180 cookies of 256 KB
+together for each site (registrable domain) and 3000 cookies of 4 MB in all, and ignores a cookie
+over 4096 bytes. To make room for a new cookie, a site over its cap loses its own least recently
+used cookies, those without Secure first, and a full jar loses the least recently used cookies of
+any site. A cookie a script sets never pushes out an HttpOnly one, and a cookie from a page on plain
+HTTP never pushes out a Secure one: when nothing else can go, that cookie is refused. In the worst
+case one renderer can make the broker hold about 1.6 GB. That is an estimate from the code, not a
+measurement (another reading of the code gives about 1.5 GB), and most of it is 16 replies of 64 MB
+with their addresses, arriving from the network or waiting for the renderer. A renderer that sends
+what no honest one would, crashes, is stopped by the sandbox or goes past one of the limits that end
+it is ended and replaced by a new one with the stopped page, and the window keeps running. A
+renderer is replaced at most 3 times in a row: when a fourth ends with no page the person asked for
+settling in between, no new one starts until the person opens an address.
 
 The first line on stderr says what happened, for example `sandbox on, renderer 1 (pid 4242)
 locked down with no_new_privs, seccomp and Landlock ABI 10`. When seccomp, no_new_privs or the
@@ -349,9 +358,23 @@ such as a hosting service's, is a site of its own, so a determined page can do t
 the window's later pages, typed addresses included, so a page that takes it over sees and
 controls every page opened in that window after it, until that renderer ends. It can use as much
 CPU and memory in its own process as your user may, since no limit is set on it yet, and make the
-broker hold up to the 1.6 GB above. System fonts are out of its reach, so SVG text that needs them
-is not drawn. `browser/native/tests/sandbox.rs` tests each protection above against the real
-program, each layer on its own, with a control run without the sandbox.
+broker hold up to the 1.6 GB above. A page's script, taken over or not, can still set a cookie
+with the name of an HttpOnly cookie on a path outside that cookie's path, for example `/` for an
+HttpOnly cookie on `/app`: requests under `/app` list the HttpOnly cookie first, and requests
+elsewhere carry only the page's cookie. A server on another host of the same site can still set
+a cookie of the same name for the whole site, as in other browsers. System fonts are out of its
+reach, so SVG text that needs them is not drawn.
+
+What is tested. `browser/native/tests/sandbox.rs` starts the real program and checks with the
+kernel: each layer on its own and all together, with a control run without the sandbox; the two
+fail-closed gates (the renderer exits, and the broker loads no page) each on its own, with a
+debug-only option that makes a renderer leave seccomp out; and the broker against renderers that
+send hostile or malformed messages, crash, flood it with requests, questions or status lines, or
+send headless results again. Landlock checks that need a newer kernel than the one running are
+skipped. The broker's message checks, caps and rate limits have unit tests in
+`browser/native/src/broker.rs` and `ipc.rs` that use in-memory channels and a stand-in process, not
+a real renderer, and the cookie rules have unit tests in `browser/src/net/client.rs`. The window is
+not opened in tests, and the 1.6 GB estimate and the macOS build are not tested here.
 
 The network route is direct: TCP from this computer, the engine's rustls TLS (ring provider,
 Mozilla roots) and HTTP/1.1. Every connection resolves the host again and connects only to an
