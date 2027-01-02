@@ -333,7 +333,8 @@ So a site with few cookies keeps them while other sites fill the jar. Among the 
 most, a cookie a script sets pushes out HttpOnly cookies last, and one from a page on plain HTTP
 pushes out Secure cookies last. A cookie a script sets never pushes out an HttpOnly cookie of its
 own site, and a cookie from a page on plain HTTP never pushes out a Secure one of its own site.
-When nothing else of that site can go, the cookie is refused. Other sites filling the jar never
+When nothing else of that site can go, the cookie is refused. If it was to replace a cookie of the
+same name, domain and path, that cookie is gone all the same. Other sites filling the jar never
 make it refuse a cookie. In the worst case one renderer can make the broker hold under 2 GB. That
 is an estimate from the code, not a measurement. Readings of the code so far give about 1.5 to 1.9
 GB, and most of it is 16 replies of 64 MB with their addresses, arriving from the network or
