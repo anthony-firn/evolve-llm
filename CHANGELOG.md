@@ -60,6 +60,10 @@ Engine changes the web panel shares:
   Secure cookie's path. A page's script cannot set a cookie with the name of an HttpOnly cookie
   on a path under that cookie's path, so it cannot put one before it in a request. Saved cookies
   still load (see [browser/API.md](browser/API.md)).
+- A page can no longer set a cookie for a whole top-level name with a Domain attribute. The check
+  counted only the public suffixes the list names, so `Domain=ck` from a page under `co.ck`, or
+  `Domain=test`, was kept and sent to every site under that name. Saved cookies like that are
+  dropped when the jar loads.
 - The cookie jar keeps at most 180 cookies of 256 KB together for each site (registrable domain)
   and 3000 cookies of 4 MB in all. To make room for a new cookie, the least recently used
   cookies of its site go first. A full jar takes room from the site that holds the most, so sites
