@@ -10,10 +10,17 @@ route to public addresses only and HTTPS-only. It is not for passwords or sign-i
 
 On Linux pages run in a separate renderer process that locks itself down first (descriptor
 limits, no_new_privs, Landlock and seccomp) and reaches the network, cookies and screen only
-through the window process, which checks every message. A renderer that misbehaves or crashes is
-replaced without taking the window down. If the sandbox cannot be applied no page loads. On
-macOS pages still run unsandboxed, and the program says so. See
-[the renderer sandbox](docs/browser.md#renderer-sandbox-linux) for what it does not stop yet.
+through the window process, which checks every message and bounds what a renderer can make it
+hold, about 1.6 GB at worst. A renderer that misbehaves, crashes or goes past those bounds is
+replaced without taking the window down. If the descriptor limits, no_new_privs or seccomp cannot
+be applied no page loads. Without Landlock pages load with the other layers and the program says
+they are partly sandboxed. On macOS pages still run unsandboxed, and the program says so.
+
+What it does not stop yet. A page that takes over its renderer can ask for any public address
+with that site's cookies and read the replies, read the cookies scripts may read for any site and
+set cookies for any site (not HttpOnly ones). The renderer stays for the window's later pages,
+typed addresses included, until it ends, so such a page also sees and controls those. See
+[the renderer sandbox](docs/browser.md#renderer-sandbox-linux) for the rest.
 
 Engine changes the web panel shares:
 

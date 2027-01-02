@@ -7,7 +7,7 @@
 //! engine, install seccomp for the whole process, report to the broker with `Hello`, and only
 //! then read `Init` and the first page.
 
-use crate::ipc::{self, Init, Report, ToBroker, ToRenderer};
+use crate::ipc::{self, Init, Report, ToBroker, ToRenderer, MAX_IN_FLIGHT, MAX_REQUEST_BYTES};
 use crate::sandbox::{self, Layers};
 use crate::session::{self, Driver};
 use evolve_browser::engine::Engine;
@@ -20,10 +20,6 @@ use std::io::Write;
 use std::os::fd::FromRawFd;
 use std::rc::Rc;
 use url::Url;
-
-/// Requests a renderer keeps open at once; more wait inside it. The broker ends a renderer that
-/// goes over this, so it must match `broker::MAX_IN_FLIGHT`.
-pub const MAX_IN_FLIGHT: usize = 64;
 
 pub fn main(args: &[String]) -> ! {
     let mut layers = Layers::ALL;
@@ -66,7 +62,12 @@ fn engine_thread(layers: Layers, mut report: Report) {
     // SAFETY: fd 0 is the channel (checked by channel_ok) and this File becomes its only user:
     // nothing in this process reads standard input.
     let chan = Rc::new(Channel { file: RefCell::new(unsafe { File::from_raw_fd(0) }), queued: RefCell::default() });
+    let failed = sandbox::required_failed(layers, &report);
     chan.send(&ToBroker::Hello(report));
+    // Fail closed without the broker's say: the report tells it why, and no page is read.
+    if failed {
+        exit_with("error the renderer could not lock itself down", 1);
+    }
     let init = loop {
         match chan.recv_blocking() {
             ToRenderer::Init(init) => break init,
@@ -84,7 +85,7 @@ thread_local! {
 }
 
 fn serve(chan: Rc<Channel>, mut engine: Engine, init: Init) -> ! {
-    let loader = Rc::new(IpcLoader { chan: chan.clone(), next: Cell::new(1), waiting: RefCell::default(), queued: RefCell::default() });
+    let loader = Rc::new(IpcLoader { chan: chan.clone(), next: Cell::new(1), waiting: RefCell::default(), open_bytes: Cell::new(0), queued: RefCell::default() });
     let dyn_loader: Rc<dyn Loader> = loader.clone();
     host::LOADER.with(|l| *l.borrow_mut() = Some(dyn_loader));
     host::WAKER.with(|w| *w.borrow_mut() = Some(Box::new(|| WOKEN.with(|f| f.set(true)))));
@@ -216,25 +217,55 @@ type Done = Box<dyn FnOnce(Result<FetchResponse, String>)>;
 struct IpcLoader {
     chan: Rc<Channel>,
     next: Cell<u32>,
-    waiting: RefCell<HashMap<u32, Done>>,
+    /// Open requests and their `ipc::request_size`, which together stay within the broker's
+    /// MAX_IN_FLIGHT and MAX_REQUEST_BYTES.
+    waiting: RefCell<HashMap<u32, (Done, usize)>>,
+    open_bytes: Cell<usize>,
     queued: RefCell<VecDeque<(FetchRequest, Done)>>,
 }
 
+/// Which waiting request goes first, as the network client orders its own queue: documents,
+/// stylesheets and fonts before scripts and data, images last.
+fn priority(dest: &str) -> u8 {
+    match dest {
+        "document" => 0,
+        "style" => 1,
+        "font" => 2,
+        "script" | "empty" => 3,
+        _ => 4,
+    }
+}
+
 impl IpcLoader {
+    fn fits(&self, size: usize) -> bool {
+        self.waiting.borrow().len() < MAX_IN_FLIGHT && self.open_bytes.get() + size <= MAX_REQUEST_BYTES
+    }
+
     fn send(&self, req: FetchRequest, done: Done) {
         let id = self.next.get();
         self.next.set(id.wrapping_add(1));
-        self.waiting.borrow_mut().insert(id, done);
+        let size = ipc::request_size(&req);
+        self.open_bytes.set(self.open_bytes.get() + size);
+        self.waiting.borrow_mut().insert(id, (done, size));
         self.chan.send(&ToBroker::Fetch { id, req });
     }
 
     fn done(&self, id: u32, result: Result<FetchResponse, String>) {
         let done = self.waiting.borrow_mut().remove(&id);
-        if let Some(done) = done {
+        if let Some((done, size)) = done {
+            self.open_bytes.set(self.open_bytes.get() - size);
             done(result);
         }
-        while self.waiting.borrow().len() < MAX_IN_FLIGHT {
-            let Some((req, done)) = self.queued.borrow_mut().pop_front() else { break };
+        // The first of the most urgent waiting requests, when it fits; a large one is not passed
+        // over for ever by smaller ones.
+        loop {
+            let mut queued = self.queued.borrow_mut();
+            let Some(next) = (0..queued.len()).min_by_key(|&i| priority(queued[i].0.dest)) else { break };
+            if !self.fits(ipc::request_size(&queued[next].0)) {
+                break;
+            }
+            let (req, done) = queued.remove(next).unwrap();
+            drop(queued);
             self.send(req, done);
         }
     }
@@ -245,10 +276,10 @@ impl Loader for IpcLoader {
         if !ipc::request_fits(&req) {
             return done(Err("The request is too large".into()));
         }
-        if self.waiting.borrow().len() >= MAX_IN_FLIGHT {
-            self.queued.borrow_mut().push_back((req, done));
-        } else {
+        if self.queued.borrow().is_empty() && self.fits(ipc::request_size(&req)) {
             self.send(req, done);
+        } else {
+            self.queued.borrow_mut().push_back((req, done));
         }
     }
 
@@ -346,6 +377,32 @@ mod probe {
                 }
                 all
             }
+            // Cookie and first-address questions, one after another, without reading an answer.
+            "flood-questions" => {
+                let url = Url::parse("https://a.test/").unwrap();
+                let nav = FetchRequest::get(url.clone(), None, evolve_browser::net::Mode::Navigate, "document");
+                let mut all = vec![];
+                for i in 0..50_000 {
+                    all.extend(if i % 2 == 0 { ToBroker::GetCookies(url.clone()).encode() } else { ToBroker::FirstUrl(nav.clone()).encode() });
+                }
+                all
+            }
+            // A few requests, each within the caps, whose bodies together are too large. The first
+            // asks for a reply larger than the socket holds, so with nothing read the replies
+            // after it stay with the broker and their requests stay open.
+            "flood-big-requests" => {
+                let big = Url::parse(&format!("data:,{}", "x".repeat(1 << 20))).unwrap();
+                let mut all = ToBroker::Fetch { id: 0, req: FetchRequest::get(big, None, evolve_browser::net::Mode::NoCors, "image") }.encode();
+                let mut req = FetchRequest::get(Url::parse("data:,x").unwrap(), None, evolve_browser::net::Mode::Cors, "empty");
+                req.method = "POST".into();
+                req.body = vec![b'x'; 15 << 20];
+                for id in 1..4 {
+                    all.extend(ToBroker::Fetch { id, req: req.clone() }.encode());
+                }
+                all
+            }
+            // An address with ESC and BEL in it, as a string that was never parsed.
+            "send-url-escape" => ToBroker::Event(host::OutEvent::Url { url: "https://a.test/#\u{1b}]52;c;aGk=\u{7}end".into(), can_back: false, can_forward: false }).encode(),
             _ => return None,
         })
     }
@@ -357,6 +414,10 @@ mod probe {
             // A cut-off message only shows as one when the stream ends.
             if name == "send-truncated" {
                 std::process::exit(0);
+            }
+            // Read nothing for a while, so the broker has to hold the replies.
+            if name == "flood-big-requests" {
+                std::thread::sleep(std::time::Duration::from_secs(20));
             }
             return;
         }

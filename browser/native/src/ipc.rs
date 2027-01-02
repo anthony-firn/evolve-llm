@@ -17,8 +17,15 @@ use evolve_browser::host::{OutEvent, SelectOption};
 use evolve_browser::net::{Credentials, FetchRequest, FetchResponse, Mode, Redirect};
 use url::Url;
 
-/// Response and request bodies, as the network client allows (`net/http.rs` MAX_BODY).
+/// Response bodies, as the network client allows (`net/http.rs` MAX_BODY).
 pub const MAX_BODY: usize = 64 << 20;
+/// Request bodies a page sends (fetch, XMLHttpRequest, forms).
+pub const MAX_UPLOAD: usize = 16 << 20;
+/// Requests a renderer keeps open at once, and the bytes of their addresses, methods, headers and
+/// bodies together (`request_size`). More wait inside the renderer. The broker ends a renderer
+/// that goes over either, so both sides use these. One request within the caps below always fits.
+pub const MAX_IN_FLIGHT: usize = 16;
+pub const MAX_REQUEST_BYTES: usize = 40 << 20;
 /// URLs, data: URLs included.
 pub const MAX_URL: usize = 8 << 20;
 pub const MAX_METHOD: usize = 64;
@@ -44,7 +51,7 @@ const MAX_PROBE: usize = 64 << 10;
 
 /// Larger than any header-and-fields overhead of a fetch, on top of its URLs, headers and body.
 const SLACK: usize = 4096;
-const MAX_FETCH: usize = SLACK + MAX_URL * 2 + MAX_METHOD + MAX_HEADERS * (8 + MAX_HEADER_NAME + MAX_HEADER_VALUE) + MAX_BODY;
+const MAX_FETCH: usize = SLACK + MAX_URL * 2 + MAX_METHOD + MAX_HEADERS * (8 + MAX_HEADER_NAME + MAX_HEADER_VALUE) + MAX_UPLOAD;
 const MAX_FETCH_DONE: usize = SLACK + MAX_URL + MAX_TEXT + MAX_RESPONSE_HEADERS * 8 + MAX_HEAD_TOTAL + MAX_BODY;
 /// All response headers together are bounded by the client's MAX_HEAD.
 const MAX_HEAD_TOTAL: usize = 256 << 10;
@@ -397,7 +404,7 @@ fn read_request(r: &mut R) -> Result<FetchRequest, Error> {
     for _ in 0..n {
         headers.push((r.str(MAX_HEADER_NAME)?, r.str(MAX_HEADER_VALUE)?));
     }
-    let body = r.bytes(MAX_BODY)?.to_vec();
+    let body = r.bytes(MAX_UPLOAD)?.to_vec();
     let initiator = match r.opt_str(MAX_URL)? {
         Some(s) => Some(Url::parse(&s).or_else(|_| err("not a URL"))?),
         None => None,
@@ -431,8 +438,14 @@ pub fn request_fits(req: &FetchRequest) -> bool {
         && req.method.len() <= MAX_METHOD
         && req.headers.len() <= MAX_HEADERS
         && req.headers.iter().all(|(k, v)| k.len() <= MAX_HEADER_NAME && v.len() <= MAX_HEADER_VALUE)
-        && req.body.len() <= MAX_BODY
+        && req.body.len() <= MAX_UPLOAD
         && req.initiator.as_ref().is_none_or(|u| u.as_str().len() <= MAX_URL)
+}
+
+/// What a request counts against MAX_REQUEST_BYTES while it is open.
+pub fn request_size(req: &FetchRequest) -> usize {
+    let headers: usize = req.headers.iter().map(|(k, v)| k.len() + v.len()).sum();
+    req.url.as_str().len() + req.initiator.as_ref().map_or(0, |u| u.as_str().len()) + req.method.len() + headers + req.body.len()
 }
 
 // ------------------------------------------------------------------ broker to renderer
@@ -714,7 +727,7 @@ impl ToBroker {
 /// RGBA pixels, exactly width x height x 4 bytes (the header already bounded the total).
 fn read_pixels(r: &mut R, width: u32, height: u32) -> Result<Vec<u8>, Error> {
     let rgba = r.bytes(usize::MAX)?;
-    if rgba.len() as u64 != width as u64 * height as u64 * 4 {
+    if (width as u64).checked_mul(height as u64).and_then(|n| n.checked_mul(4)) != Some(rgba.len() as u64) {
         return err("frame size does not match its pixels");
     }
     Ok(rgba.to_vec())
@@ -962,6 +975,31 @@ mod tests {
         assert!(request_fits(&req));
         req.method = "X".repeat(MAX_METHOD + 1);
         assert!(!request_fits(&req));
+        req.method = "POST".into();
+        req.body = vec![0; MAX_UPLOAD + 1];
+        assert!(!request_fits(&req));
+    }
+
+    #[test]
+    fn one_request_within_the_caps_always_fits_the_budget() {
+        let mut req = request();
+        assert_eq!(request_size(&req), "https://a.test/x?y=1".len() + "https://b.test/".len() + "POST".len() + "X-A1".len() + "Content-Typetext/plain".len() + "body".len());
+        let name = "N".repeat(MAX_HEADER_NAME);
+        req.url = Url::parse(&format!("data:,{}", "u".repeat(MAX_URL - 6))).unwrap();
+        req.initiator = Some(Url::parse(&format!("https://b.test/{}", "i".repeat(MAX_URL - 15))).unwrap());
+        req.method = "M".repeat(MAX_METHOD);
+        req.headers = vec![(name, "v".repeat(MAX_HEADER_VALUE)); MAX_HEADERS];
+        req.body = vec![0; MAX_UPLOAD];
+        assert!(request_fits(&req));
+        assert!(request_size(&req) <= MAX_REQUEST_BYTES, "{}", request_size(&req));
+    }
+
+    #[test]
+    fn frame_sizes_that_overflow_are_refused() {
+        // 2^31 x 2^31 x 4 is 2^64, which wraps to 0 without a checked multiplication.
+        let mut w = W::default();
+        w.u32(1 << 31).u32(1 << 31).f64(0.0).bytes(&[]);
+        assert_eq!(ToBroker::decode(FRAME_KIND, &w.0).unwrap_err().0, "frame size does not match its pixels");
     }
 
     #[test]

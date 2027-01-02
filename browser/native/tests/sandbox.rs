@@ -509,7 +509,7 @@ fn the_broker_survives_hostile_and_crashed_renderers() {
         ("send-bad-utf8", "it sent a bad message"),
         ("send-wrong-frame", "it sent a 3x3 frame, not the size asked for (killed)"),
         ("send-network-event", "it sent a network event"),
-        ("flood-fetch", "it sent more than 64 requests at once (killed)"),
+        ("flood-fetch", "it sent more than 16 requests at once (killed)"),
         ("abort", "it closed its channel (signal 6)"),
         ("overflow", "it closed its channel"),
         ("exec /bin/true", "it closed its channel (stopped by the sandbox for a system call"),
@@ -527,4 +527,32 @@ fn the_broker_survives_hostile_and_crashed_renderers() {
     // Text a renderer sends cannot drive the terminal.
     let (_, _, stderr) = browser(&["data:text/html,<script>console.error('a\\x1b]0;evil\\x07b')</script>"], &[]);
     assert!(!stderr.contains('\u{1b}') && !stderr.contains('\u{7}'), "{stderr:?}");
+}
+
+/// A renderer that makes the broker hold memory for it: questions it never reads the answers to,
+/// or requests whose bodies together are too large. Each is ended and replaced.
+#[test]
+fn the_broker_ends_renderers_that_make_it_hold_memory() {
+    let cases = [
+        ("flood-questions", "it asked for cookies or an address again before reading the answer (killed)"),
+        ("flood-big-requests", "it sent more than 40 MB of requests at once (killed)"),
+    ];
+    let mut failed = vec![];
+    for (action, expect) in cases {
+        let (out, stdout, stderr) = browser(&["--dump-text", "--renderer-probe", action, PAGE], &[]);
+        let line = stderr.lines().find(|l| l.starts_with("error renderer 1 ended because ")).unwrap_or("no end reported");
+        if !(out.status.success() && line.contains(expect) && stderr.contains("sandbox on, renderer 2 (pid ") && stdout.contains("The engine stopped again")) {
+            failed.push(format!("{action}: {:?} {line}", out.status));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Addresses a renderer reports reach the terminal and the address strip as the URL parser
+/// wrote them, with control characters percent-encoded, not as the renderer sent them.
+#[test]
+fn addresses_from_a_renderer_are_shown_as_parsed() {
+    let (out, _, stderr) = browser(&["--verbose", "--renderer-probe", "send-url-escape", PAGE], &[]);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.lines().any(|l| l == "url https://a.test/#%1B]52;c;aGk=%07end"), "{stderr}");
 }

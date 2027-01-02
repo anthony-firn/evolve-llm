@@ -16,13 +16,12 @@
 //! - A renderer that crashes, is killed by the sandbox or goes quiet on its channel takes only
 //!   its page with it.
 
-use crate::ipc::{self, Cmd, Init, Report, ToBroker, ToRenderer};
+use crate::ipc::{self, Cmd, Init, Report, ToBroker, ToRenderer, MAX_IN_FLIGHT, MAX_REQUEST_BYTES};
 use crate::session::{self, Options, Panics, Ui, UiEvent};
-use evolve_browser::host::OutEvent;
-use evolve_browser::host;
+use evolve_browser::host::{self, OutEvent};
 use evolve_browser::net::client::Client;
 use evolve_browser::net::direct::Policy;
-use evolve_browser::net::{http, policy, FetchRequest, Mode};
+use evolve_browser::net::{http, policy, FetchRequest, FetchResponse, Mode};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::poll_fn;
@@ -34,11 +33,14 @@ use std::rc::Rc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{channel, unbounded_channel, Receiver, UnboundedReceiver, UnboundedSender};
 use url::Url;
 
-/// Requests one renderer may have open; its own loader queues the rest (`renderer.rs`).
-pub const MAX_IN_FLIGHT: usize = crate::renderer::MAX_IN_FLIGHT;
+/// Bytes the broker may hold for one renderer that it has not read yet: replies, answers and the
+/// window's commands. A renderer that stops reading its channel is ended past this. It is larger
+/// than any one reply (a 64 MB body and an 8 MB address), so only a renderer that leaves several
+/// large replies unread gets there.
+const QUEUE_LIMIT: usize = 256 << 20;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How recent a person's input must be for a navigation to count as theirs (Sec-Fetch-User).
 const ACTIVATION: Duration = Duration::from_secs(1);
@@ -103,8 +105,34 @@ impl Verdict {
 
 enum Outgoing {
     Msg(Vec<u8>),
-    /// A fetch's answer: its request stops counting as in flight once this is written.
-    Reply(Vec<u8>),
+    /// A fetch's answer: its request, of this `ipc::request_size`, stops counting as in flight
+    /// once this is written.
+    Reply(Vec<u8>, usize),
+    /// An answer to a cookie or first-address question: the renderer may ask again once this is
+    /// written. An honest renderer waits for the answer, so it never asks while one is queued.
+    Answer(Vec<u8>),
+}
+
+impl Outgoing {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Outgoing::Msg(b) | Outgoing::Reply(b, _) | Outgoing::Answer(b) => b,
+        }
+    }
+}
+
+/// What the broker holds for one renderer until it is written to the channel. A request stops
+/// counting when its reply is written, before the renderer can read it, so the broker's counts
+/// are never above the renderer's own.
+#[derive(Default)]
+struct Held {
+    /// Bytes queued and not written yet
+    queued: Cell<usize>,
+    /// Requests in flight and their `ipc::request_size` together
+    requests: Cell<usize>,
+    request_bytes: Cell<usize>,
+    /// A question's answer is queued and not written yet
+    answering: Cell<bool>,
 }
 
 enum Incoming {
@@ -114,24 +142,83 @@ enum Incoming {
     Closed,
 }
 
+/// What the broker loop waits for: a window command, a message from the renderer or a finished
+/// fetch.
+enum Next {
+    Cmd(Option<Cmd>),
+    From(Incoming),
+    Fetched(u32, usize, Result<FetchResponse, String>),
+}
+
 /// One renderer process and the broker's record of it.
 struct Renderer {
     id: u32,
     child: Child,
     out: UnboundedSender<Outgoing>,
-    incoming: UnboundedReceiver<Incoming>,
+    held: Rc<Held>,
+    /// One message at a time: the reader waits for the loop before it reads the next.
+    incoming: Receiver<Incoming>,
+    fetched: UnboundedReceiver<(u32, usize, Result<FetchResponse, String>)>,
+    fetched_tx: UnboundedSender<(u32, usize, Result<FetchResponse, String>)>,
+    /// Fetches still running for it, stopped when it ends.
+    fetches: Vec<tokio::task::AbortHandle>,
     /// Device sizes asked for since the last frame the broker accepted, that one first. The
     /// renderer applies resizes in order, so a frame must have one of these sizes.
     sizes: Rc<RefCell<VecDeque<(u32, u32)>>>,
-    in_flight: Rc<Cell<usize>>,
     /// The address the person typed last, until its navigation request arrives.
     typed: Option<Url>,
     last_input: Option<Instant>,
+    text: TextLimit,
+    reaped: bool,
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        for fetch in &self.fetches {
+            fetch.abort();
+        }
+    }
 }
 
 impl Renderer {
-    fn send(&self, msg: ToRenderer) {
-        let _ = self.out.send(Outgoing::Msg(msg.encode()));
+    /// Queue bytes for the renderer. Err once more than QUEUE_LIMIT wait to be written.
+    fn queue(&self, item: Outgoing) -> Result<(), String> {
+        let n = item.bytes().len();
+        // A writer that has stopped means the renderer has gone; its channel says why.
+        if self.out.send(item).is_ok() {
+            self.held.queued.set(self.held.queued.get() + n);
+        }
+        if self.held.queued.get() > QUEUE_LIMIT {
+            return Err(format!("did not read the {} MB the broker had for it", QUEUE_LIMIT >> 20));
+        }
+        Ok(())
+    }
+
+    fn send(&self, msg: ToRenderer) -> Result<(), String> {
+        self.queue(Outgoing::Msg(msg.encode()))
+    }
+
+    fn answer(&self, msg: ToRenderer) -> Result<(), String> {
+        self.held.answering.set(true);
+        self.queue(Outgoing::Answer(msg.encode()))
+    }
+
+    /// Start counting a request from the renderer, or say why it may not have one more open.
+    fn open(&self, size: usize) -> Result<(), String> {
+        let held = &self.held;
+        if held.requests.get() >= MAX_IN_FLIGHT {
+            return Err(format!("sent more than {MAX_IN_FLIGHT} requests at once"));
+        }
+        if held.request_bytes.get() + size > MAX_REQUEST_BYTES {
+            return Err(format!("sent more than {} MB of requests at once", MAX_REQUEST_BYTES >> 20));
+        }
+        held.requests.set(held.requests.get() + 1);
+        held.request_bytes.set(held.request_bytes.get() + size);
+        Ok(())
+    }
+
+    fn reply(&self, id: u32, size: usize, result: Result<FetchResponse, String>) -> Result<(), String> {
+        self.queue(Outgoing::Reply(reply(id, result), size))
     }
 
     fn expect_size(&self, size: (u32, u32)) {
@@ -166,8 +253,34 @@ impl Renderer {
         self.last_input.is_some_and(|t| t.elapsed() < ACTIVATION)
     }
 
-    /// End the process and say how it ended.
+    /// Note what the window sends that is the person's own: the address they typed, and input that
+    /// counts as acting (a held key's repeats do not).
+    fn input(&mut self, cmd: &Cmd) {
+        match cmd {
+            Cmd::Navigate(text) => {
+                self.typed = evolve_browser::engine::typed_url(text);
+                self.last_input = Some(Instant::now());
+            }
+            Cmd::Back | Cmd::Forward | Cmd::Reload | Cmd::Text(_) | Cmd::Key { kind: "down", repeat: false, .. } | Cmd::Pointer { kind: "down" | "up", .. } => self.last_input = Some(Instant::now()),
+            _ => {}
+        }
+    }
+
+    /// Whether a request the renderer says the person started comes after their input. A
+    /// navigation uses the input up, so one click opens one page.
+    fn activation(&mut self, req: &FetchRequest) -> bool {
+        let active = req.user_activated && self.recent_input();
+        if active && req.mode == Mode::Navigate {
+            self.last_input = None;
+        }
+        active
+    }
+
+    /// End the process and say how it ended (nothing when that was said already).
     fn kill(&mut self) -> String {
+        if std::mem::replace(&mut self.reaped, true) {
+            return String::new();
+        }
         let _ = self.child.kill();
         describe(self.child.wait().ok())
     }
@@ -176,6 +289,7 @@ impl Renderer {
     async fn reap(&mut self) -> String {
         for _ in 0..100 {
             if let Ok(Some(status)) = self.child.try_wait() {
+                self.reaped = true;
                 return describe(Some(status));
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -210,21 +324,24 @@ fn launch(id: u32, sandbox: bool) -> std::io::Result<Renderer> {
     ours.set_nonblocking(true)?;
     let (mut rd, mut wr) = tokio::net::UnixStream::from_std(ours)?.into_split();
     let sizes: Rc<RefCell<VecDeque<(u32, u32)>>> = Rc::default();
-    let in_flight = Rc::new(Cell::new(0usize));
+    let held = Rc::new(Held::default());
     let (out, mut out_rx) = unbounded_channel::<Outgoing>();
-    let (in_tx, incoming) = unbounded_channel::<Incoming>();
-    let flight = in_flight.clone();
+    let (in_tx, incoming) = channel::<Incoming>(1);
+    let (fetched_tx, fetched) = unbounded_channel();
+    let written = held.clone();
     tokio::task::spawn_local(async move {
         while let Some(item) = out_rx.recv().await {
-            let (bytes, reply) = match item {
-                Outgoing::Msg(b) => (b, false),
-                Outgoing::Reply(b) => (b, true),
-            };
-            if wr.write_all(&bytes).await.is_err() {
+            if wr.write_all(item.bytes()).await.is_err() {
                 break;
             }
-            if reply {
-                flight.set(flight.get().saturating_sub(1));
+            written.queued.set(written.queued.get() - item.bytes().len());
+            match item {
+                Outgoing::Reply(_, size) => {
+                    written.requests.set(written.requests.get() - 1);
+                    written.request_bytes.set(written.request_bytes.get() - size);
+                }
+                Outgoing::Answer(_) => written.answering.set(false),
+                Outgoing::Msg(_) => {}
             }
         }
     });
@@ -235,7 +352,7 @@ fn launch(id: u32, sandbox: bool) -> std::io::Result<Renderer> {
             // discarded by the kernel.
             let mut head = [0u8; 5];
             if rd.read_exact(&mut head).await.is_err() {
-                let _ = in_tx.send(Incoming::Closed);
+                let _ = in_tx.send(Incoming::Closed).await;
                 return;
             }
             // The largest frame expected now, not when the wait for this message began.
@@ -243,26 +360,27 @@ fn launch(id: u32, sandbox: bool) -> std::io::Result<Renderer> {
             let (kind, len) = match ipc::header(head, |k| ToBroker::max_len(k, frame_bytes)) {
                 Ok(h) => h,
                 Err(e) => {
-                    let _ = in_tx.send(Incoming::Bad(e.0));
+                    let _ = in_tx.send(Incoming::Bad(e.0)).await;
                     return;
                 }
             };
             let mut payload = vec![0u8; len];
             if rd.read_exact(&mut payload).await.is_err() {
-                let _ = in_tx.send(Incoming::Bad("the stream ended inside a message".into()));
+                let _ = in_tx.send(Incoming::Bad("the stream ended inside a message".into())).await;
                 return;
             }
             let msg = match ToBroker::decode(kind, &payload) {
                 Ok(m) => Incoming::Msg(m),
                 Err(e) => Incoming::Bad(e.0),
             };
+            drop(payload);
             let stop = matches!(msg, Incoming::Bad(_));
-            if in_tx.send(msg).is_err() || stop {
+            if in_tx.send(msg).await.is_err() || stop {
                 return;
             }
         }
     });
-    Ok(Renderer { id, child, out, incoming, sizes, in_flight, typed: None, last_input: None })
+    Ok(Renderer { id, child, out, held, incoming, fetched, fetched_tx, fetches: vec![], sizes, typed: None, last_input: None, text: TextLimit::new(), reaped: false })
 }
 
 /// Copy a renderer's stderr to ours, line by line, escaped by `clean`, at most 200 lines a second,
@@ -316,10 +434,71 @@ pub fn check_request(req: &FetchRequest) -> Result<(), String> {
             return Err("A header name is not an HTTP token".into());
         }
         if !http::valid_header_value(value) {
-            return Err("A header value has a line break".into());
+            return Err("A header value holds NUL, CR or LF".into());
         }
     }
     Ok(())
+}
+
+/// A fetch's answer as the renderer gets it. Cookies stay with the broker: the client has stored
+/// what a response sets, and its Set-Cookie headers, HttpOnly cookies included, never reach the
+/// renderer (navigations and no-cors responses came with every header).
+fn reply(id: u32, result: Result<FetchResponse, String>) -> Vec<u8> {
+    let result = result.map(|mut res| {
+        res.headers.retain(|(name, _)| !name.eq_ignore_ascii_case("set-cookie") && !name.eq_ignore_ascii_case("set-cookie2"));
+        res
+    });
+    ToRenderer::FetchDone { id, result }.encode()
+}
+
+/// Console messages, dialogs and errors one renderer may show in a second; the rest are counted
+/// and dropped, so a renderer cannot flood the terminal or the window.
+const TEXT_PER_SECOND: u32 = 100;
+
+struct TextLimit {
+    since: Instant,
+    shown: u32,
+    dropped: u32,
+}
+
+impl TextLimit {
+    fn new() -> Self {
+        TextLimit { since: Instant::now(), shown: 0, dropped: 0 }
+    }
+
+    /// Whether one more message may be shown at `now`, and how many were dropped in the second
+    /// before, told once when a new second starts.
+    fn allow(&mut self, now: Instant) -> (bool, u32) {
+        let mut dropped = 0;
+        if now.saturating_duration_since(self.since) >= Duration::from_secs(1) {
+            dropped = std::mem::take(&mut self.dropped);
+            (self.since, self.shown) = (now, 0);
+        }
+        if self.shown < TEXT_PER_SECOND {
+            self.shown += 1;
+            (true, dropped)
+        } else {
+            self.dropped += 1;
+            (false, dropped)
+        }
+    }
+}
+
+/// A `document.cookie` write from a renderer. The client ignores writes over an HttpOnly cookie
+/// and, past its caps, new cookies.
+fn set_cookie(client: &Client, url: &Url, value: &str) {
+    if on_the_web(url) {
+        client.set_script_cookie(url, value);
+    }
+}
+
+/// The answer to a `document.cookie` read: the cookies scripts may read for `url`.
+fn cookie_answer(client: &Client, url: &Url) -> String {
+    if on_the_web(url) {
+        client.script_cookies(url)
+    } else {
+        String::new()
+    }
 }
 
 /// Cookies exist only for pages on the web; a data: or about: page has none.
@@ -338,12 +517,13 @@ pub fn device_size(width: u32, height: u32, dpr: f32) -> (u32, u32) {
 /// would send it. `css` is the page size in CSS pixels.
 pub fn sanitize(event: OutEvent, css: (u32, u32)) -> Result<Option<OutEvent>, String> {
     let page = |v: f32, max: u32| v.clamp(0.0, max as f32);
-    let web_address = |url: &str| url.is_empty() || Url::parse(url).is_ok();
+    // The parsed address as the URL parser writes it, never the string the renderer sent: the
+    // parser percent-encodes control characters rather than refuse them.
+    let address = |url: String| if url.is_empty() { Ok(url) } else { Url::parse(&url).map(String::from).map_err(|_| "an address that is not a URL".to_string()) };
     Ok(Some(match event {
         OutEvent::Title { title } => OutEvent::Title { title: clean(&title, 256) },
-        OutEvent::Url { url, can_back, can_forward } if web_address(&url) => OutEvent::Url { url, can_back, can_forward },
-        OutEvent::Loading { loading, url } if web_address(&url) => OutEvent::Loading { loading, url },
-        OutEvent::Url { .. } | OutEvent::Loading { .. } => return Err("an address that is not a URL".into()),
+        OutEvent::Url { url, can_back, can_forward } => OutEvent::Url { url: address(url)?, can_back, can_forward },
+        OutEvent::Loading { loading, url } => OutEvent::Loading { loading, url: address(url)? },
         OutEvent::Cursor { cursor } => {
             let ok = cursor.len() <= 32 && cursor.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
             OutEvent::Cursor { cursor: if ok { cursor } else { "default".into() } }
@@ -353,16 +533,9 @@ pub fn sanitize(event: OutEvent, css: (u32, u32)) -> Result<Option<OutEvent>, St
         OutEvent::Dialog { kind, text } => OutEvent::Dialog { kind: ipc::clip(&kind, 16).into(), text },
         OutEvent::Error { text } => OutEvent::Error { text },
         // The window does not act on these yet.
-        OutEvent::Clipboard { .. } | OutEvent::Download { .. } => return Ok(None),
+        OutEvent::Clipboard { .. } | OutEvent::Download { .. } | OutEvent::Select { .. } => return Ok(None),
         OutEvent::Storage | OutEvent::Cookies => return Ok(None),
         OutEvent::Ime { enabled, x, y, w, h } => OutEvent::Ime { enabled, x: page(x, css.0), y: page(y, css.1), w: page(w, css.0), h: page(h, css.1) },
-        OutEvent::Select { id, x, y, w, h, multiple, mut options } => {
-            for o in &mut options {
-                o.label = clean(&o.label, 512);
-                o.group = o.group.as_deref().map(|g| clean(g, 512));
-            }
-            OutEvent::Select { id, x: page(x, css.0), y: page(y, css.1), w: page(w, css.0), h: page(h, css.1), multiple, options }
-        }
         OutEvent::Network { .. } => return Err("a network event, which only the web panel sends".into()),
     }))
 }
@@ -418,41 +591,47 @@ async fn drive(opts: Options, mut rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) {
         };
         let next = poll_fn(|cx| {
             if let Poll::Ready(m) = r.incoming.poll_recv(cx) {
-                return Poll::Ready(Err(m.unwrap_or(Incoming::Closed)));
+                return Poll::Ready(Next::From(m.unwrap_or(Incoming::Closed)));
             }
-            rx.poll_recv(cx).map(Ok)
+            if let Poll::Ready(Some((id, size, result))) = r.fetched.poll_recv(cx) {
+                return Poll::Ready(Next::Fetched(id, size, result));
+            }
+            rx.poll_recv(cx).map(Next::Cmd)
         })
         .await;
-        let ended = match next {
-            Ok(Some(cmd)) => {
+        let outcome = match next {
+            Next::Cmd(Some(cmd)) => {
                 // The person opened an address: renderers may be started for it again.
                 if let Cmd::Navigate(_) = cmd {
                     b.ended = 0;
                 }
-                b.forward(&mut r, cmd);
-                current = Some(r);
-                continue;
+                b.forward(&mut r, cmd).map(|()| Flow::Go)
             }
-            Ok(None) => {
+            Next::Cmd(None) => {
                 r.kill();
                 return;
             }
-            Err(Incoming::Msg(msg)) => match b.handle(&mut r, msg) {
-                Ok(Flow::Go) => {
-                    current = Some(r);
-                    continue;
+            Next::Fetched(id, size, result) => r.reply(id, size, result).map(|()| Flow::Go),
+            Next::From(Incoming::Msg(msg)) => b.handle(&mut r, msg),
+            Next::From(Incoming::Bad(why)) => Err(format!("sent a bad message ({why})")),
+            Next::From(Incoming::Closed) => {
+                let how = r.reap().await;
+                Err(format!("closed its channel{how}"))
+            }
+        };
+        let ended = match outcome {
+            Ok(Flow::Go) => {
+                current = Some(r);
+                continue;
+            }
+            Ok(Flow::Exit(code)) => {
+                r.kill();
+                if code != 0 {
+                    std::process::exit(code);
                 }
-                Ok(Flow::Exit(code)) => {
-                    r.kill();
-                    if code != 0 {
-                        std::process::exit(code);
-                    }
-                    return;
-                }
-                Err(why) => format!("it sent {why}{}", r.kill()),
-            },
-            Err(Incoming::Bad(why)) => format!("it sent a bad message ({why}){}", r.kill()),
-            Err(Incoming::Closed) => format!("it closed its channel{}", r.reap().await),
+                return;
+            }
+            Err(why) => format!("it {why}{}", r.kill()),
         };
         eprintln!("error renderer {} ended because {ended}", r.id);
         current = b.replace().await;
@@ -484,10 +663,16 @@ impl Broker {
     async fn start(&mut self, url: Option<&str>, probe: Option<String>) -> Option<Renderer> {
         let id = self.next_id;
         self.next_id += 1;
+        let failed = |ui: &Option<Ui>| {
+            if let Some(ui) = ui {
+                let _ = ui.proxy.send_event(UiEvent::Sandbox(Some("renderer did not start".into())));
+            }
+        };
         let mut r = match launch(id, self.opts.sandbox) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("error could not start a renderer ({e})");
+                failed(&self.ui);
                 return None;
             }
         };
@@ -495,6 +680,7 @@ impl Broker {
             Ok(Some(Incoming::Msg(ToBroker::Hello(report)))) => report,
             _ => {
                 eprintln!("error renderer {id} did not start{}", r.kill());
+                failed(&self.ui);
                 return None;
             }
         };
@@ -510,15 +696,16 @@ impl Broker {
         let (width, height, dpr) = self.size;
         r.expect_size(device_size(width, height, dpr));
         let headless = self.opts.headless.as_ref().map(session::Headless::run);
-        r.send(ToRenderer::Init(Init { first_page: url.is_some(), javascript: self.opts.javascript, width, height, dpr, timeout_ms: self.opts.timeout_ms, headless }));
+        // Nothing is queued yet, so these cannot go over QUEUE_LIMIT.
+        let _ = r.send(ToRenderer::Init(Init { first_page: url.is_some(), javascript: self.opts.javascript, width, height, dpr, timeout_ms: self.opts.timeout_ms, headless }));
         #[cfg(debug_assertions)]
         if let Some(action) = probe {
-            r.send(ToRenderer::Probe(action));
+            let _ = r.send(ToRenderer::Probe(action));
         }
         #[cfg(not(debug_assertions))]
         let _ = probe;
         if let Some(url) = url {
-            self.forward(&mut r, Cmd::Navigate(url.to_string()));
+            let _ = self.forward(&mut r, Cmd::Navigate(url.to_string()));
         }
         Some(r)
     }
@@ -545,48 +732,50 @@ impl Broker {
         self.start(next.as_deref(), None).await
     }
 
-    fn forward(&mut self, r: &mut Renderer, cmd: Cmd) {
+    /// Pass a window command on. Err when the renderer has left too much unread.
+    fn forward(&mut self, r: &mut Renderer, cmd: Cmd) -> Result<(), String> {
         self.panics.commands(std::slice::from_ref(&cmd));
+        r.input(&cmd);
         match &cmd {
-            Cmd::Navigate(text) => {
-                r.typed = evolve_browser::engine::typed_url(text);
-                r.last_input = Some(Instant::now());
-                self.last_url = r.typed.as_ref().map(Url::to_string).unwrap_or_default();
-            }
+            Cmd::Navigate(_) => self.last_url = r.typed.as_ref().map(Url::to_string).unwrap_or_default(),
             Cmd::Resize { width, height, dpr } => {
                 self.size = (*width, *height, *dpr);
                 r.expect_size(device_size(*width, *height, *dpr));
             }
-            Cmd::Back | Cmd::Forward | Cmd::Reload | Cmd::Text(_) | Cmd::Key { kind: "down", .. } | Cmd::Pointer { kind: "down" | "up", .. } => r.last_input = Some(Instant::now()),
             _ => {}
         }
-        r.send(ToRenderer::Cmd(cmd));
+        r.send(ToRenderer::Cmd(cmd))
     }
 
+    /// Act on one message. Err says what the renderer did that no honest one does; it is ended.
     fn handle(&mut self, r: &mut Renderer, msg: ToBroker) -> Result<Flow, String> {
         let headless = self.opts.headless.as_ref();
+        // An honest renderer waits for each answer before it asks again.
+        if matches!(msg, ToBroker::FirstUrl(_) | ToBroker::GetCookies(_)) && r.held.answering.get() {
+            return Err("asked for cookies or an address again before reading the answer".into());
+        }
         match msg {
-            ToBroker::Hello(_) => return Err("a second report".into()),
+            ToBroker::Hello(_) => return Err("sent a second report".into()),
             ToBroker::Fetch { id, mut req } => {
-                if r.in_flight.get() >= MAX_IN_FLIGHT {
-                    return Err(format!("more than {MAX_IN_FLIGHT} requests at once"));
-                }
-                r.in_flight.set(r.in_flight.get() + 1);
+                let size = ipc::request_size(&req);
+                r.open(size)?;
                 if let Err(why) = check_request(&req) {
-                    let _ = r.out.send(Outgoing::Reply(ToRenderer::FetchDone { id, result: Err(why) }.encode()));
+                    r.reply(id, size, Err(why))?;
                     return Ok(Flow::Go);
                 }
                 req.typed = r.is_typed(&req);
                 if req.typed {
                     r.typed = None;
                 }
-                req.user_activated &= r.recent_input();
-                let (client, out) = (self.client.clone(), r.out.clone());
+                req.user_activated = r.activation(&req);
+                let (client, done) = (self.client.clone(), r.fetched_tx.clone());
+                let task = tokio::task::spawn_local(async move { client.fetch(req).await });
+                r.fetches.retain(|f| !f.is_finished());
+                r.fetches.push(task.abort_handle());
                 tokio::task::spawn_local(async move {
                     // A request that panics still gets an answer, as natively.
-                    let task = tokio::task::spawn_local(async move { client.fetch(req).await });
                     let result = task.await.unwrap_or_else(|_| Err("The request failed".into()));
-                    let _ = out.send(Outgoing::Reply(ToRenderer::FetchDone { id, result }.encode()));
+                    let _ = done.send((id, size, result));
                 });
             }
             ToBroker::FirstUrl(mut req) => {
@@ -596,17 +785,13 @@ impl Broker {
                 } else {
                     req.url
                 };
-                r.send(ToRenderer::FirstUrlIs(url.to_string()));
+                r.answer(ToRenderer::FirstUrlIs(url.to_string()))?;
             }
-            ToBroker::GetCookies(url) => r.send(ToRenderer::CookiesAre(if on_the_web(&url) { self.client.script_cookies(&url) } else { String::new() })),
-            ToBroker::SetCookie { url, value } => {
-                if on_the_web(&url) {
-                    self.client.set_script_cookie(&url, &value);
-                }
-            }
+            ToBroker::GetCookies(url) => r.answer(ToRenderer::CookiesAre(cookie_answer(&self.client, &url)))?,
+            ToBroker::SetCookie { url, value } => set_cookie(&self.client, &url, &value),
             ToBroker::Frame { width, height, paint_ms, rgba } => {
                 if !r.accept_frame((width, height)) {
-                    return Err(format!("a {width}x{height} frame, not the size asked for"));
+                    return Err(format!("sent a {width}x{height} frame, not the size asked for"));
                 }
                 eprintln!("frame {width}x{height} paint {paint_ms:.1} ms");
                 if let Some(ui) = &self.ui {
@@ -615,19 +800,26 @@ impl Broker {
                 }
             }
             ToBroker::Event(event) => {
-                let Some(event) = sanitize(event, (self.size.0, self.size.1))? else { return Ok(Flow::Go) };
+                let Some(event) = sanitize(event, (self.size.0, self.size.1)).map_err(|e| format!("sent {e}"))? else { return Ok(Flow::Go) };
                 match &event {
                     OutEvent::Url { url, .. } => self.last_url = url.clone(),
                     OutEvent::Loading { loading: false, url } => {
                         self.panics.loaded(url);
                         self.last_url = url.clone();
                     }
+                    OutEvent::Console { .. } | OutEvent::Dialog { .. } | OutEvent::Error { .. } => {
+                        let (show, dropped) = r.text.allow(Instant::now());
+                        if dropped > 0 {
+                            eprintln!("error renderer {} sent {dropped} more messages in a second than are shown", r.id);
+                        }
+                        if !show {
+                            return Ok(Flow::Go);
+                        }
+                    }
                     _ => {}
                 }
                 match &self.ui {
-                    Some(ui) => {
-                        let _ = ui.proxy.send_event(UiEvent::Engine(event));
-                    }
+                    Some(ui) => ui.engine(event),
                     None => session::report(event, self.opts.verbose),
                 }
             }
@@ -640,10 +832,10 @@ impl Broker {
                 }
             }
             ToBroker::Shot(shot) => {
-                let Some(path) = headless.and_then(|h| h.screenshot.as_ref()) else { return Err("a screenshot nobody asked for".into()) };
+                let Some(path) = headless.and_then(|h| h.screenshot.as_ref()) else { return Err("sent a screenshot nobody asked for".into()) };
                 if let Some((w, h, _)) = &shot {
                     if !r.accept_frame((*w, *h)) {
-                        return Err("a screenshot of the wrong size".into());
+                        return Err("sent a screenshot of the wrong size".into());
                     }
                 }
                 self.shot_failed = !session::save_screenshot(path, shot.as_ref().map(|(w, h, rgba)| (*w, *h, &rgba[..])));
@@ -651,11 +843,11 @@ impl Broker {
             ToBroker::Scroll(s) if headless.is_some_and(|h| h.scroll > 0) => session::print_scroll(&s),
             // print_text escapes it, as for the engine in this process.
             ToBroker::Snapshot { title, url, text } if headless.is_some_and(|h| h.dump_text) => session::print_text(&title, &url, &text),
-            ToBroker::Scroll(_) | ToBroker::Snapshot { .. } => return Err("headless results nobody asked for".into()),
+            ToBroker::Scroll(_) | ToBroker::Snapshot { .. } => return Err("sent headless results nobody asked for".into()),
             ToBroker::Finished => match headless {
                 Some(h) if !h.hold => return Ok(Flow::Exit(if self.shot_failed { 1 } else { 0 })),
                 Some(_) => {}
-                None => return Err("headless results nobody asked for".into()),
+                None => return Err("sent headless results nobody asked for".into()),
             },
             #[cfg(debug_assertions)]
             ToBroker::ProbeResult(answer) => eprintln!("probe {}", clean(&answer, 2048)),
@@ -671,6 +863,110 @@ mod tests {
 
     fn req(url: &str, mode: Mode) -> FetchRequest {
         FetchRequest::get(Url::parse(url).unwrap(), None, mode, "document")
+    }
+
+    /// A renderer record with no process behind it, and the queue nothing reads.
+    fn renderer() -> (Renderer, UnboundedReceiver<Outgoing>) {
+        let (out, unread) = unbounded_channel();
+        let (_, incoming) = channel(1);
+        let (fetched_tx, fetched) = unbounded_channel();
+        let child = Command::new("true").spawn().unwrap();
+        let r = Renderer { id: 1, child, out, held: Rc::default(), incoming, fetched, fetched_tx, fetches: vec![], sizes: Rc::default(), typed: None, last_input: None, text: TextLimit::new(), reaped: false };
+        (r, unread)
+    }
+
+    fn broker() -> Broker {
+        let opts = Options { url: None, javascript: true, width: 800, height: 600, dpr: 1.0, timeout_ms: 1000.0, verbose: false, headless: None, sandbox: true, probe: None };
+        Broker { opts, ui: None, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size: (800, 600, 1.0), last_url: String::new(), shot_failed: false, ended: 0 }
+    }
+
+    #[test]
+    fn a_renderer_that_stops_reading_is_ended() {
+        let (r, _unread) = renderer();
+        // Zeroed and never written, so these take address space, not memory.
+        assert!(r.send(ToRenderer::Shutdown).is_ok());
+        assert!(r.queue(Outgoing::Msg(vec![0; QUEUE_LIMIT / 2])).is_ok());
+        assert_eq!(r.held.queued.get(), QUEUE_LIMIT / 2 + 5);
+        assert_eq!(r.queue(Outgoing::Reply(vec![0; QUEUE_LIMIT / 2], 0)).unwrap_err(), "did not read the 256 MB the broker had for it");
+        let _ = { r }.kill();
+    }
+
+    fn res(body: Vec<u8>) -> FetchResponse {
+        FetchResponse { url: Url::parse("https://a.test/").unwrap(), status: 200, status_text: "OK".into(), headers: vec![], body, redirected: false }
+    }
+
+    #[test]
+    fn a_question_is_not_asked_again_before_its_answer_is_written() {
+        let (mut b, (mut r, _unread)) = (broker(), renderer());
+        let url = Url::parse("https://a.test/").unwrap();
+        assert!(b.handle(&mut r, ToBroker::GetCookies(url.clone())).is_ok());
+        let again = [ToBroker::GetCookies(url.clone()), ToBroker::FirstUrl(req("https://a.test/", Mode::Navigate))];
+        for msg in again {
+            assert_eq!(b.handle(&mut r, msg).err().unwrap(), "asked for cookies or an address again before reading the answer");
+        }
+        // Once the writer has put the answer on the channel the renderer may ask again.
+        r.held.answering.set(false);
+        assert!(b.handle(&mut r, ToBroker::FirstUrl(req("http://a.test/", Mode::Navigate))).is_ok());
+        assert!(r.held.answering.get());
+        let _ = r.kill();
+    }
+
+    #[test]
+    fn requests_in_flight_are_capped_by_count_and_size() {
+        let (r, _unread) = renderer();
+        assert!(r.open(MAX_REQUEST_BYTES - 10).is_ok());
+        assert_eq!(r.open(11).unwrap_err(), "sent more than 40 MB of requests at once");
+        assert!((1..MAX_IN_FLIGHT).all(|_| r.open(0).is_ok()));
+        assert_eq!(r.open(0).unwrap_err(), "sent more than 16 requests at once");
+        let _ = { r }.kill();
+    }
+
+    #[test]
+    fn user_activation_is_used_up_and_key_repeats_do_not_renew_it() {
+        let (mut r, _unread) = renderer();
+        let mut nav = req("https://a.test/", Mode::Navigate);
+        nav.user_activated = true;
+        r.input(&Cmd::Key { kind: "down", key: "a".into(), code: "KeyA".into(), mods: 0, repeat: true });
+        assert!(!r.activation(&nav), "a held key's repeats are not the person acting");
+        r.input(&Cmd::Pointer { kind: "down", x: 1.0, y: 1.0, button: 0, buttons: 1, mods: 0 });
+        let mut image = req("https://a.test/i.png", Mode::NoCors);
+        image.user_activated = true;
+        assert!(r.activation(&image) && r.activation(&image), "a subresource does not use it up");
+        assert!(r.activation(&nav));
+        assert!(!r.activation(&nav), "one click, one navigation");
+        nav.user_activated = false;
+        r.input(&Cmd::Key { kind: "down", key: "Enter".into(), code: "Enter".into(), mods: 0, repeat: false });
+        assert!(!r.activation(&nav), "only when the renderer says the person started it");
+        let _ = r.kill();
+    }
+
+    #[test]
+    fn text_events_are_rate_limited() {
+        let mut limit = TextLimit::new();
+        let start = limit.since;
+        assert!((0..TEXT_PER_SECOND).all(|_| limit.allow(start) == (true, 0)));
+        assert_eq!(limit.allow(start), (false, 0));
+        assert_eq!(limit.allow(start + Duration::from_millis(999)), (false, 0));
+        assert_eq!(limit.allow(start + Duration::from_secs(1)), (true, 2), "a new second, and how many were dropped");
+    }
+
+    #[test]
+    fn a_renderer_cannot_replace_or_read_an_httponly_cookie() {
+        // The client refuses these since the engine's own HttpOnly fix; here through the broker's
+        // handlers, with the values a renderer that was taken over can send.
+        let client = Client::direct(Policy::public(), None);
+        let url = Url::parse("https://bank.test/").unwrap();
+        client.jar.borrow_mut().parse("sid=secret; HttpOnly; Path=/", &url).unwrap();
+        for write in ["sid=evil; Path=/", "sid=; Path=/; Max-Age=0", "sid=evil; Path=/; HttpOnly", "sid=evil; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"] {
+            set_cookie(&client, &url, write);
+        }
+        assert_eq!(client.jar.borrow().get("bank.test", "/", "sid").map(|c| c.value().to_string()).as_deref(), Some("secret"));
+        assert_eq!(cookie_answer(&client, &url), "", "HttpOnly cookies are not for scripts");
+        set_cookie(&client, &url, "theme=dark");
+        assert_eq!(cookie_answer(&client, &url), "theme=dark");
+        // No cookies for pages off the web.
+        set_cookie(&client, &Url::parse("data:,x").unwrap(), "a=1");
+        assert_eq!(cookie_answer(&client, &Url::parse("data:,x").unwrap()), "");
     }
 
     #[test]
@@ -712,10 +1008,7 @@ mod tests {
 
     #[test]
     fn only_the_typed_navigation_counts_as_typed() {
-        let (tx, _rx) = unbounded_channel();
-        let (_tx2, incoming) = unbounded_channel();
-        let child = Command::new("true").spawn().unwrap();
-        let mut r = Renderer { id: 1, child, out: tx, incoming, sizes: Rc::default(), in_flight: Rc::default(), typed: None, last_input: None };
+        let (mut r, _unread) = renderer();
         r.typed = evolve_browser::engine::typed_url("http://bank.test/");
         let typed = req("http://bank.test/", Mode::Navigate);
         assert!(r.is_typed(&typed));
@@ -761,11 +1054,40 @@ mod tests {
     }
 
     #[test]
+    fn no_reply_carries_a_set_cookie_header() {
+        // Navigations and no-cors responses came with every header, HttpOnly cookies included.
+        let headers = [("Set-Cookie", "sid=secret; HttpOnly"), ("content-type", "text/html"), ("set-cookie2", "old=1"), ("SET-COOKIE", "b=2"), ("X-Other", "set-cookie")];
+        let res = FetchResponse { headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..res(b"x".to_vec()) };
+        let bytes = reply(7, Ok(res));
+        let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        match ToRenderer::decode(bytes[4], &bytes[5..4 + len]).unwrap() {
+            ToRenderer::FetchDone { id: 7, result: Ok(res) } => {
+                let names: Vec<&str> = res.headers.iter().map(|(k, _)| k.as_str()).collect();
+                assert_eq!(names, ["content-type", "X-Other"]);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn addresses_from_a_renderer_are_passed_on_as_parsed() {
+        // The URL parser percent-encodes control characters instead of failing (and drops them at
+        // either end), so the string a renderer sent is replaced by the parsed address.
+        let raw = "https://a.test/p\u{7f}?q=\u{9b}#\u{1b}]52;c;aGk=\u{7}x\u{7}";
+        let parsed = "https://a.test/p%7F?q=%C2%9B#%1B]52;c;aGk=%07x";
+        let url = |event: Option<OutEvent>| match event {
+            Some(OutEvent::Url { url, .. } | OutEvent::Loading { url, .. }) => url,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(url(sanitize(OutEvent::Url { url: raw.into(), can_back: true, can_forward: false }, (1, 1)).unwrap()), parsed);
+        assert_eq!(url(sanitize(OutEvent::Loading { loading: false, url: raw.into() }, (1, 1)).unwrap()), parsed);
+        assert_eq!(url(sanitize(OutEvent::Loading { loading: true, url: "data:text/html,a\u{1b}[2Jb".into() }, (1, 1)).unwrap()), "data:text/html,a%1B[2Jb");
+        assert_eq!(url(sanitize(OutEvent::Loading { loading: true, url: String::new() }, (1, 1)).unwrap()), "");
+    }
+
+    #[test]
     fn frames_must_have_a_size_asked_for_since_the_last_frame() {
-        let (tx, _rx) = unbounded_channel();
-        let (_tx2, incoming) = unbounded_channel();
-        let child = Command::new("true").spawn().unwrap();
-        let mut r = Renderer { id: 1, child, out: tx, incoming, sizes: Rc::default(), in_flight: Rc::default(), typed: None, last_input: None };
+        let (mut r, _unread) = renderer();
         r.expect_size((800, 600));
         // A window drag: many sizes before the renderer reads any of them.
         for w in 0..20 {

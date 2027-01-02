@@ -15,10 +15,15 @@
 //!    system calls (memory, futexes, reading and writing the descriptors it has, time, random
 //!    numbers, exiting). Calls that take a path fail with EACCES so libraries cope; every other
 //!    call, `socket`, `execve`, `clone`, `ptrace`, `ioctl` and `prctl` among them, kills the
-//!    process. Memory can never be made executable.
+//!    process. Memory can never be made executable or shared, futexes take only the operations
+//!    without priority inheritance, and `madvise` takes only MADV_DONTNEED (other advice fails
+//!    with EINVAL). Arguments of `read` and `write` are not checked: the descriptors they can
+//!    reach are the three the process has.
 //!
-//! Each step reports what it did. The broker refuses to load pages unless layers 1, 2 and 4
-//! worked; Landlock missing (an old kernel, or left out of the LSM list) is shown as a warning.
+//! Each step reports what it did. The renderer exits on its own, after its report, unless layers
+//! 1, 2 and 4 worked (or `--no-sandbox` asked for none), and the broker refuses to load pages
+//! without them too; Landlock missing (an old kernel, or left out of the LSM list) is shown as a
+//! warning.
 //!
 //! Every `unsafe` block here is a raw system call whose arguments are plain integers or
 //! pointers to memory this function owns for the duration of the call.
@@ -56,6 +61,12 @@ impl Layers {
 
 fn errno() -> i32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+/// Whether a layer that was asked for and is required did not work: descriptors, no_new_privs and
+/// seccomp. Landlock may be missing (older kernels), which the broker shows as a warning.
+pub fn required_failed(layers: Layers, report: &Report) -> bool {
+    (layers.fds && !report.fds) || ((layers.landlock || layers.seccomp) && !report.no_new_privs) || (layers.seccomp && !report.seccomp)
 }
 
 fn problem(report: &mut Report, text: String) {
@@ -253,6 +264,7 @@ pub fn seccomp(report: &mut Report) {
 const RET_KILL: u32 = libc::SECCOMP_RET_KILL_PROCESS;
 const RET_ALLOW: u32 = libc::SECCOMP_RET_ALLOW;
 const RET_EACCES: u32 = libc::SECCOMP_RET_ERRNO | libc::EACCES as u32;
+const RET_EINVAL: u32 = libc::SECCOMP_RET_ERRNO | libc::EINVAL as u32;
 /// Offsets in struct seccomp_data: nr, arch, then six 64-bit arguments from byte 16 (the low
 /// half first on little-endian processors, the only ones supported here).
 const NR: u32 = 0;
@@ -279,11 +291,13 @@ const RET: u32 = libc::BPF_RET | libc::BPF_K;
 enum Rule {
     Allow,
     Eacces,
-    /// Allowed when this argument has none of these bits (PROT_EXEC for memory calls).
-    AllowWithout { arg: u32, bits: u32 },
-    /// Allowed when this argument's low 32 bits are one of these values (fcntl commands, the
-    /// process's own pid); killed otherwise.
-    AllowIf { arg: u32, values: &'static [u32] },
+    /// Allowed when none of these arguments has any of its bits (PROT_EXEC for memory calls, mmap
+    /// flags outside a short list); killed otherwise.
+    AllowWithout(&'static [(u32, u32)]),
+    /// Allowed when this argument's low 32 bits are one of these values (fcntl commands, futex
+    /// operations, madvise advice); otherwise the call gets `deny`, a kill or an error.
+    AllowIf { arg: u32, values: &'static [u32], deny: u32 },
+    /// Allowed when this argument is the process's own pid; killed otherwise.
     AllowIfPid { arg: u32 },
 }
 
@@ -294,13 +308,32 @@ const AUDIT_ARCH: u32 = 0xC000_00B7; // EM_AARCH64 | 64-bit | little-endian
 
 const FCNTL_OK: &[u32] = &[libc::F_GETFD as u32, libc::F_SETFD as u32, libc::F_GETFL as u32, libc::F_SETFL as u32];
 
+/// The futex operations glibc and the Rust standard library use, each alone or with
+/// FUTEX_PRIVATE_FLAG, FUTEX_CLOCK_REALTIME or both. The priority-inheritance operations,
+/// FUTEX_FD and any later ones kill.
+const FUTEX_OK: [u32; 28] = {
+    use libc::{FUTEX_CLOCK_REALTIME, FUTEX_CMP_REQUEUE, FUTEX_PRIVATE_FLAG, FUTEX_REQUEUE, FUTEX_WAIT, FUTEX_WAIT_BITSET, FUTEX_WAKE, FUTEX_WAKE_BITSET, FUTEX_WAKE_OP};
+    let ops = [FUTEX_WAIT, FUTEX_WAKE, FUTEX_REQUEUE, FUTEX_CMP_REQUEUE, FUTEX_WAKE_OP, FUTEX_WAIT_BITSET, FUTEX_WAKE_BITSET];
+    let flags = [0, FUTEX_PRIVATE_FLAG, FUTEX_CLOCK_REALTIME, FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME];
+    let mut out = [0; 28];
+    let mut i = 0;
+    while i < 28 {
+        out[i] = (ops[i / 4] | flags[i % 4]) as u32;
+        i += 1;
+    }
+    out
+};
+
+/// mmap flags the renderer uses (glibc's allocator and thread stacks): private anonymous memory.
+/// MAP_SHARED, huge pages, MAP_GROWSDOWN and the rest kill.
+const MMAP_FLAGS_OK: u32 = (libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED | libc::MAP_NORESERVE | libc::MAP_STACK) as u32;
+
 /// The renderer's system calls. Taken from `strace -f` of the renderer on local pages with
 /// scripts, images, styles, timers and storage; anything missing kills the renderer, which the
 /// broker reports and answers with the stopped page.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn rules() -> Vec<(libc::c_long, Rule)> {
     use libc::*;
-    let no_exec = || Rule::AllowWithout { arg: 2, bits: PROT_EXEC as u32 };
     let mut rules = vec![
         (SYS_read, Rule::Allow),
         (SYS_write, Rule::Allow),
@@ -309,13 +342,14 @@ fn rules() -> Vec<(libc::c_long, Rule)> {
         (SYS_close, Rule::Allow),
         (SYS_fstat, Rule::Allow),
         (SYS_ppoll, Rule::Allow),
-        (SYS_mmap, no_exec()),
-        (SYS_mprotect, no_exec()),
+        (SYS_mmap, Rule::AllowWithout(&[(2, PROT_EXEC as u32), (3, !MMAP_FLAGS_OK)])),
+        (SYS_mprotect, Rule::AllowWithout(&[(2, PROT_EXEC as u32)])),
         (SYS_munmap, Rule::Allow),
         (SYS_mremap, Rule::Allow),
-        (SYS_madvise, Rule::Allow),
+        // Only a hint: other advice (MADV_MERGEABLE among it) fails as unsupported.
+        (SYS_madvise, Rule::AllowIf { arg: 2, values: &[MADV_DONTNEED as u32], deny: RET_EINVAL }),
         (SYS_brk, Rule::Allow),
-        (SYS_futex, Rule::Allow),
+        (SYS_futex, Rule::AllowIf { arg: 1, values: &FUTEX_OK, deny: RET_KILL }),
         (SYS_getrandom, Rule::Allow),
         (SYS_rt_sigaction, Rule::Allow),
         (SYS_rt_sigprocmask, Rule::Allow),
@@ -332,7 +366,7 @@ fn rules() -> Vec<(libc::c_long, Rule)> {
         (SYS_restart_syscall, Rule::Allow),
         (SYS_exit, Rule::Allow),
         (SYS_exit_group, Rule::Allow),
-        (SYS_fcntl, Rule::AllowIf { arg: 1, values: FCNTL_OK }),
+        (SYS_fcntl, Rule::AllowIf { arg: 1, values: FCNTL_OK, deny: RET_KILL }),
         // abort() signals its own thread.
         (SYS_tgkill, Rule::AllowIfPid { arg: 0 }),
         (SYS_openat, Rule::Eacces),
@@ -376,15 +410,24 @@ pub fn filter(pid: u32) -> Option<Vec<libc::sock_filter>> {
             let block: Vec<libc::sock_filter> = match rule {
                 Rule::Allow => vec![stmt(RET, RET_ALLOW)],
                 Rule::Eacces => vec![stmt(RET, RET_EACCES)],
-                Rule::AllowWithout { arg, bits } => vec![stmt(LD, arg_lo(arg)), jump(JSET, bits, 1, 0), stmt(RET, RET_ALLOW), stmt(RET, RET_KILL)],
-                Rule::AllowIf { arg, values } => {
+                Rule::AllowWithout(checks) => {
+                    let n = checks.len();
+                    let mut b = vec![];
+                    for (i, &(arg, bits)) in checks.iter().enumerate() {
+                        // A forbidden bit jumps over the remaining checks and the allow, to the kill.
+                        b.extend([stmt(LD, arg_lo(arg)), jump(JSET, bits, (2 * (n - i - 1) + 1) as u8, 0)]);
+                    }
+                    b.extend([stmt(RET, RET_ALLOW), stmt(RET, RET_KILL)]);
+                    b
+                }
+                Rule::AllowIf { arg, values, deny } => {
                     let mut b = vec![stmt(LD, arg_lo(arg))];
                     let n = values.len();
                     for (i, v) in values.iter().enumerate() {
-                        // Matches jump over the remaining tests and the kill, to the allow.
+                        // Matches jump over the remaining tests and the denial, to the allow.
                         b.push(jump(JEQ, *v, (n - i) as u8, 0));
                     }
-                    b.extend([stmt(RET, RET_KILL), stmt(RET, RET_ALLOW)]);
+                    b.extend([stmt(RET, deny), stmt(RET, RET_ALLOW)]);
                     b
                 }
                 Rule::AllowIfPid { arg } => vec![stmt(LD, arg_hi(arg)), jump(JEQ, 0, 0, 2), stmt(LD, arg_lo(arg)), jump(JEQ, pid, 1, 0), stmt(RET, RET_KILL), stmt(RET, RET_ALLOW)],
@@ -466,6 +509,35 @@ mod tests {
         for cmd in [libc::F_DUPFD, libc::F_DUPFD_CLOEXEC, libc::F_SETOWN, libc::F_SETLK] {
             assert_eq!(call(libc::SYS_fcntl, [0, cmd as u64, 0, 0, 0, 0]), RET_KILL, "{cmd}");
         }
+        // mmap: private anonymous memory only, with or without a fixed address, reservation or
+        // stack flag; shared memory, huge pages and growing mappings kill.
+        use libc::{MAP_ANONYMOUS, MAP_FIXED, MAP_GROWSDOWN, MAP_HUGETLB, MAP_NORESERVE, MAP_POPULATE, MAP_PRIVATE, MAP_SHARED, MAP_STACK};
+        let anon = (MAP_PRIVATE | MAP_ANONYMOUS) as u64;
+        for flags in [anon, anon | MAP_FIXED as u64, anon | MAP_NORESERVE as u64, anon | MAP_STACK as u64, MAP_PRIVATE as u64] {
+            assert_eq!(call(libc::SYS_mmap, [0, 4096, rw, flags, u64::MAX, 0]), RET_ALLOW, "{flags:#x}");
+        }
+        for flags in [MAP_SHARED as u64, (MAP_SHARED | MAP_ANONYMOUS) as u64, anon | MAP_HUGETLB as u64, anon | MAP_GROWSDOWN as u64, anon | MAP_POPULATE as u64, libc::MAP_SHARED_VALIDATE as u64] {
+            assert_eq!(call(libc::SYS_mmap, [0, 4096, rw, flags, u64::MAX, 0]), RET_KILL, "{flags:#x}");
+        }
+        assert_eq!(call(libc::SYS_mmap, [0, 4096, rx, anon, u64::MAX, 0]), RET_KILL, "allowed flags, executable");
+        // futex: the operations without priority inheritance, with either flag or both.
+        use libc::{FUTEX_CLOCK_REALTIME as RT, FUTEX_PRIVATE_FLAG as PRIVATE};
+        for op in [libc::FUTEX_WAIT, libc::FUTEX_WAKE, libc::FUTEX_REQUEUE, libc::FUTEX_CMP_REQUEUE, libc::FUTEX_WAKE_OP, libc::FUTEX_WAIT_BITSET, libc::FUTEX_WAKE_BITSET] {
+            for flags in [0, PRIVATE, RT, PRIVATE | RT] {
+                assert_eq!(call(libc::SYS_futex, [0, (op | flags) as u64, 0, 0, 0, 0]), RET_ALLOW, "{op} {flags}");
+            }
+        }
+        for op in [libc::FUTEX_LOCK_PI, libc::FUTEX_UNLOCK_PI, libc::FUTEX_TRYLOCK_PI, libc::FUTEX_WAIT_REQUEUE_PI, libc::FUTEX_CMP_REQUEUE_PI, libc::FUTEX_LOCK_PI2, 2] {
+            for flags in [0, PRIVATE] {
+                assert_eq!(call(libc::SYS_futex, [0, (op | flags) as u64, 0, 0, 0, 0]), RET_KILL, "{op} {flags}");
+            }
+        }
+        assert_eq!(call(libc::SYS_futex, [0, (libc::FUTEX_WAKE | 512) as u64, 0, 0, 0, 0]), RET_KILL, "an unknown flag");
+        // madvise: MADV_DONTNEED (what glibc's free uses); any other advice fails, not kills.
+        assert_eq!(call(libc::SYS_madvise, [0, 4096, libc::MADV_DONTNEED as u64, 0, 0, 0]), RET_ALLOW);
+        for advice in [libc::MADV_MERGEABLE, libc::MADV_HUGEPAGE, libc::MADV_DONTFORK, libc::MADV_WIPEONFORK, libc::MADV_REMOVE, libc::MADV_FREE, libc::MADV_HWPOISON, libc::MADV_PAGEOUT] {
+            assert_eq!(call(libc::SYS_madvise, [0, 4096, advice as u64, 0, 0, 0]), RET_EINVAL, "{advice}");
+        }
         // tgkill only at this process, not another (its low half equal, its high half not).
         assert_eq!(call(libc::SYS_tgkill, [pid as u64, 1, 6, 0, 0, 0]), RET_ALLOW);
         assert_eq!(call(libc::SYS_tgkill, [pid as u64 + 1, 1, 6, 0, 0, 0]), RET_KILL);
@@ -487,7 +559,27 @@ mod tests {
         assert_eq!(landlock_rights(6).scoped, 0b11);
         assert_eq!(landlock_rights(9).handled_access_fs, 0x1ffff);
         assert_eq!(landlock_rights(10).handled_access_net, 0b1111);
+    }
+
+    /// Debug builds only, like the option it reads (`cargo test --release` builds without it).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn test_builds_read_the_layers_option() {
         assert_eq!(Layers::parse("seccomp,fds"), Some(Layers { fds: true, landlock: false, seccomp: true }));
         assert_eq!(Layers::parse("nope"), None);
+    }
+
+    #[test]
+    fn a_renderer_without_its_required_layers_fails_closed() {
+        let full = Report { fds: true, no_new_privs: true, landlock_abi: 10, seccomp: true, problems: String::new() };
+        assert!(!required_failed(Layers::ALL, &full));
+        assert!(!required_failed(Layers::ALL, &Report { landlock_abi: 0, ..full.clone() }), "Landlock may be missing");
+        for broken in [Report { fds: false, ..full.clone() }, Report { no_new_privs: false, ..full.clone() }, Report { seccomp: false, ..full.clone() }, Report::default()] {
+            assert!(required_failed(Layers::ALL, &broken), "{broken:?}");
+        }
+        assert!(!required_failed(Layers::NONE, &Report::default()), "--no-sandbox");
+        let landlock = Layers { fds: false, landlock: true, seccomp: false };
+        assert!(!required_failed(landlock, &Report { no_new_privs: true, ..Report::default() }));
+        assert!(required_failed(landlock, &Report::default()));
     }
 }

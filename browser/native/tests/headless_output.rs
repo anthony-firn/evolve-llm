@@ -37,3 +37,20 @@ fn page_text_is_printed_escaped() {
     assert_eq!(stdout.lines().next(), Some(r"title \x1b[2J"), "{stdout}");
     assert!(stdout.contains(r"body \x1b[31mred \\x1b"), "{stdout}");
 }
+
+/// Builds without debug assertions (release builds) carry no sandbox probes: the options that run
+/// one are refused. Runs only in such a build, for example `cargo test --release`.
+#[cfg(not(debug_assertions))]
+#[test]
+fn builds_without_debug_assertions_refuse_the_probe_options() {
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_evolve-browser-native")).args(args).stdin(std::process::Stdio::null()).output().expect("run evolve-browser-native");
+    let out = run(&["--headless", "--renderer-probe", "env", "data:,x"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("unknown option --renderer-probe"), "{out:?}");
+    #[cfg(target_os = "linux")]
+    {
+        let out = run(&["--renderer", "--layers=fds"]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).starts_with("unknown renderer option"), "{out:?}");
+    }
+}

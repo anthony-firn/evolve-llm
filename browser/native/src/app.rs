@@ -2,7 +2,7 @@
 //! engine thread's latest frame below it.
 
 use crate::chrome::{self, Action, Chrome};
-use crate::session::{self, Cmd, Frame, Options, Ui, UiEvent};
+use crate::session::{self, Backlog, Cmd, Frame, Options, Ui, UiEvent};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -40,6 +40,7 @@ struct App {
     /// The page's title, and what the title adds when pages are not fully sandboxed.
     title: String,
     sandbox_note: Option<String>,
+    backlog: Backlog,
 }
 
 /// Open the window and run until it closes. `screenshot`: save the window's pixels once the page
@@ -48,7 +49,8 @@ pub fn run(opts: Options, screenshot: Option<PathBuf>) -> Result<(), String> {
     let event_loop = EventLoop::<UiEvent>::with_user_event().build().map_err(|e| e.to_string())?;
     let frame = Arc::new(Mutex::new(Frame::default()));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    let ui = Ui { proxy: event_loop.create_proxy(), frame: frame.clone() };
+    let backlog = Backlog::default();
+    let ui = Ui { proxy: event_loop.create_proxy(), frame: frame.clone(), backlog: backlog.clone() };
     let (size, verbose, has_url) = ((opts.width, opts.height), opts.verbose, opts.url.is_some());
     let engine = crate::spawn_engine(opts, rx, Some(ui));
     let mut chrome = Chrome::new(session::fonts(&["LiberationSans-Regular", "DejaVuSans"]), chrome::system_dark());
@@ -74,6 +76,7 @@ pub fn run(opts: Options, screenshot: Option<PathBuf>) -> Result<(), String> {
         verbose,
         title: String::new(),
         sandbox_note: None,
+        backlog,
     };
     let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
     drop(app);
@@ -87,7 +90,7 @@ impl ApplicationHandler<UiEvent> for App {
             return;
         }
         let height = self.size.1 as f64 + chrome::HEIGHT;
-        let attrs = Window::default_attributes().with_title(self.window_title()).with_inner_size(LogicalSize::new(self.size.0 as f64, height));
+        let attrs = Window::default_attributes().with_title(window_title(&self.title, self.sandbox_note.as_deref())).with_inner_size(LogicalSize::new(self.size.0 as f64, height));
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {
@@ -104,10 +107,13 @@ impl ApplicationHandler<UiEvent> for App {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: UiEvent) {
+        if let UiEvent::Engine(event) = &event {
+            self.backlog.done(Backlog::weight(event));
+        }
         if let UiEvent::Sandbox(note) = event {
             self.sandbox_note = note;
             if let Some(window) = &self.window {
-                window.set_title(&self.window_title());
+                window.set_title(&window_title(&self.title, self.sandbox_note.as_deref()));
             }
             return;
         }
@@ -170,15 +176,6 @@ impl App {
         let _ = self.tx.send(cmd);
     }
 
-    /// The page title, or "Evolve", with a note when pages are not fully sandboxed.
-    fn window_title(&self) -> String {
-        let title = if self.title.is_empty() { "Evolve" } else { &self.title };
-        match &self.sandbox_note {
-            Some(note) => format!("{title} ({note})"),
-            None => title.to_string(),
-        }
-    }
-
     fn scale(&self) -> f64 {
         self.window.as_ref().map(|w| w.scale_factor()).unwrap_or(1.0)
     }
@@ -217,7 +214,7 @@ impl App {
         match session::for_terminal(event) {
             OutEvent::Title { title } => {
                 self.title = title;
-                window.set_title(&self.window_title());
+                window.set_title(&window_title(&self.title, self.sandbox_note.as_deref()));
             }
             OutEvent::Url { url, .. } => {
                 self.chrome.set_url(&url);
@@ -413,6 +410,16 @@ impl App {
     }
 }
 
+/// The page title, or "Evolve", after a note when pages are not fully sandboxed: first, so a long
+/// title cannot push it out of sight.
+fn window_title(title: &str, note: Option<&str>) -> String {
+    let title = if title.is_empty() { "Evolve" } else { title };
+    match note {
+        Some(note) => format!("({note}) {title}"),
+        None => title.to_string(),
+    }
+}
+
 /// A key the window takes before the page sees it.
 enum Shortcut {
     Address,
@@ -492,6 +499,14 @@ fn dom_code(code: PhysicalKey) -> String {
 mod tests {
     use super::*;
     use winit::keyboard::KeyCode;
+
+    #[test]
+    fn the_sandbox_note_comes_before_the_page_title() {
+        assert_eq!(window_title("", None), "Evolve");
+        assert_eq!(window_title("News", None), "News");
+        assert_eq!(window_title("News", Some("not sandboxed")), "(not sandboxed) News");
+        assert_eq!(window_title(&"x".repeat(500), Some("partly sandboxed")).find("partly"), Some(1));
+    }
 
     #[test]
     fn keys_map_to_dom_names() {

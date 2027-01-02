@@ -11,6 +11,7 @@ use evolve_browser::host::{self, OutEvent};
 use evolve_browser::native;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use winit::event_loop::EventLoopProxy;
 
@@ -67,6 +68,51 @@ pub struct Options {
 pub struct Ui {
     pub proxy: EventLoopProxy<UiEvent>,
     pub frame: Arc<Mutex<Frame>>,
+    pub backlog: Backlog,
+}
+
+impl Ui {
+    /// Send a page event to the window, unless the window has `Backlog::MAX` waiting already:
+    /// then it is dropped rather than queued.
+    pub fn engine(&self, event: OutEvent) {
+        let weight = Backlog::weight(&event);
+        if self.backlog.take(weight) && self.proxy.send_event(UiEvent::Engine(event)).is_err() {
+            self.backlog.done(weight);
+        }
+    }
+}
+
+/// Page events sent to the window and not handled yet, so a page (or a renderer that was taken
+/// over) cannot queue them without limit.
+#[derive(Clone, Default)]
+pub struct Backlog(Arc<AtomicUsize>);
+
+impl Backlog {
+    /// At most 16 MB, each event counted as its text and 64 KB more: 256 events at most, or one
+    /// with the longest address a renderer may send (8 MB) and 128 small ones.
+    pub const MAX: usize = 16 << 20;
+
+    pub fn weight(event: &OutEvent) -> usize {
+        let text = match event {
+            OutEvent::Title { title: a } | OutEvent::Url { url: a, .. } | OutEvent::Loading { url: a, .. } | OutEvent::Cursor { cursor: a } | OutEvent::Clipboard { text: a } | OutEvent::Error { text: a } => a.len(),
+            OutEvent::Console { level: a, text: b } | OutEvent::Dialog { kind: a, text: b } | OutEvent::Download { url: a, name: b } => a.len() + b.len(),
+            OutEvent::Network { route, state, detail } => route.len() + state.len() + detail.len(),
+            OutEvent::Select { options, .. } => options.iter().map(|o| o.value.len() + o.label.len() + o.group.as_ref().map_or(0, String::len) + 16).sum(),
+            OutEvent::Storage | OutEvent::Cookies | OutEvent::Ime { .. } => 0,
+        };
+        (64 << 10) + text
+    }
+
+    /// Count an event of this weight, or false when it does not fit. An empty backlog takes any
+    /// event, so none is too large to ever be shown.
+    pub fn take(&self, weight: usize) -> bool {
+        self.0.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n == 0 || n + weight <= Self::MAX).then_some(n + weight)).is_ok()
+    }
+
+    /// The window handled an event of this weight.
+    pub fn done(&self, weight: usize) {
+        let _ = self.0.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| Some(n.saturating_sub(weight)));
+    }
 }
 
 macro_rules! fonts {
@@ -476,9 +522,7 @@ mod in_process {
             }
             for event in step.events {
                 match &ui {
-                    Some(ui) => {
-                        let _ = ui.proxy.send_event(UiEvent::Engine(event));
-                    }
+                    Some(ui) => ui.engine(event),
                     None => report(event, opts.verbose),
                 }
             }
@@ -568,6 +612,25 @@ mod tests {
         assert_eq!(&png[1..4], b"PNG");
         let size = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
         assert_eq!((size(16), size(20)), (64, 48));
+    }
+
+    #[test]
+    fn the_window_backlog_is_bounded() {
+        let backlog = Backlog::default();
+        let small = Backlog::weight(&OutEvent::Cookies);
+        assert_eq!(small, 64 << 10);
+        assert_eq!((0..1000).take_while(|_| backlog.take(small)).count(), 256);
+        backlog.done(small);
+        assert!(backlog.take(small) && !backlog.take(small));
+        let url = OutEvent::Url { url: "x".repeat(8 << 20), can_back: false, can_forward: false };
+        assert!(!backlog.take(Backlog::weight(&url)));
+        for _ in 0..300 {
+            backlog.done(small);
+        }
+        assert!(backlog.take(Backlog::weight(&url)), "done() never goes below zero");
+        assert_eq!((0..1000).take_while(|_| backlog.take(small)).count(), 127);
+        backlog.done(Backlog::MAX);
+        assert!(backlog.take(Backlog::MAX * 2), "an empty backlog takes any event");
     }
 
     #[test]

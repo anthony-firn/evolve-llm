@@ -285,37 +285,63 @@ the renderer
   (`RLIMIT_NOFILE` 3), write no files and leave no core dump
 - sets no_new_privs, is not dumpable (other programs of your user cannot read its memory or
   environment) and is killed when the broker goes
-- applies a Landlock ruleset that handles every right the kernel knows and grants none, so it
-  cannot open, create or run files, bind or connect TCP and UDP ports or reach abstract Unix
-  sockets outside its own domain
+- applies a Landlock ruleset that grants none of the rights it handles. It handles every right
+  that both the running kernel's Landlock version and this program know (up to ABI 10), so on a
+  current kernel it cannot open, create or run files, bind or connect TCP and UDP ports or reach
+  abstract Unix sockets outside its own domain. An older kernel handles fewer of these, the
+  network rights only from ABI 4 and the Unix socket scope from ABI 6. seccomp refuses sockets
+  on any kernel.
 - installs a seccomp filter on all its threads that lets through 33 system calls on x86_64, some
-  only with checked arguments (memory without execute rights, time, randomness, signals to
-  itself, reading and writing its socket).
+  only with checked arguments. Memory must be private and never executable, futexes take no
+  priority-inheritance operations, `madvise` only frees memory (other advice fails), `fcntl`
+  only reads and sets descriptor flags and signals go only to itself. The arguments of `read`
+  and `write` are not checked. The only descriptors it has are its socket, standard output
+  (which goes nowhere) and the standard error pipe.
   Opening or looking up files fails with EACCES. Any other call ends the process, which covers
-  sockets, starting programs or threads, ptrace and other processes, io_uring, terminal ioctls
-  and executable memory.
+  sockets, starting programs or threads, ptrace and other processes, io_uring, terminal ioctls,
+  shared and executable memory.
 
 The broker checks the size of every message before it allocates, decodes it strictly and
-refuses requests for schemes other than http, https, data and about, methods and header names
-that are not HTTP tokens and header values with line breaks. It decides by itself whether a
-navigation is the one the person typed (the HTTPS-only exception) and whether the person acted in
-the last second. A frame must have a size the broker asked for. Text from the renderer loses its
-control characters before it reaches the terminal or the window title. A renderer that sends what
-no honest one would, crashes, goes over 64 open requests or is stopped by the sandbox is ended and
-replaced by a new one with the stopped page. The window keeps running.
+refuses requests for schemes other than http, https, data and about, methods that are not HTTP
+tokens or are CONNECT, TRACE or TRACK, header names that are not tokens and header values with
+line breaks or NUL. It decides by itself whether a navigation is the one the person typed (the
+HTTPS-only exception) and whether the person acted in the last second (Sec-Fetch-User). One
+input counts for one navigation, and a held key's repeats do not count. A frame must have a size the broker asked
+for. Replies never carry `Set-Cookie` headers to the renderer. Addresses the renderer reports are
+parsed and shown as the parser writes them, so control characters in them appear as `%1B` and the
+like. Other text from the renderer reaches the terminal and the window title with control and
+invisible characters shown as escapes such as `\x1b` (see below).
+
+The broker also bounds what a renderer can make it hold. A renderer may have 16 requests open at
+once, of at most 40 MB together with request bodies of at most 16 MB, one cookie or address
+question unanswered and 256 MB of replies and window input it has not read yet. Replies are at
+most 64 MB each, the engine's limit. The broker reads one message from it at a time. The window
+keeps at most 16 MB of page events it has not shown yet and drops the rest, and console messages,
+dialogs and errors past 100 a second are dropped with a count on stderr. The cookie jar keeps at
+most 3000 cookies of 4 MB together and ignores a cookie over 4096 bytes. In the worst case one
+renderer can make the broker hold about 1.6 GB, mostly 16 replies of 64 MB still arriving from the
+network. A renderer that sends what no honest one would, crashes, is stopped by the sandbox or
+goes past one of these limits is ended and replaced by a new one with the stopped page, and the
+window keeps running.
 
 The first line on stderr says what happened, for example `sandbox on, renderer 1 (pid 4242)
 locked down with no_new_privs, seccomp and Landlock ABI 10`. When seccomp, no_new_privs or the
-descriptor limits cannot be applied, no page is loaded and the window title says the sandbox
-failed. Without Landlock (an older kernel, or Landlock turned off) pages load with the other
-layers and the line and title say partly sandboxed. `--no-sandbox` turns it off for development,
-and the line and title say so. On macOS the line and title say pages are not sandboxed.
+descriptor limits cannot be applied, the renderer exits after saying so, no page is loaded and
+the window title says the sandbox failed. Without Landlock (an older kernel, or Landlock turned
+off) pages load with the other layers and the line and title say partly sandboxed.
+`--no-sandbox` turns it off for development, and the line and title say so. When a renderer
+cannot be started at all the title says so. On macOS the line and title say pages are not
+sandboxed.
 
 What it does not stop yet. A page that takes over its renderer can ask the broker for any public
-address with that site's cookies, name any page as the one that started a request, read the
-cookies scripts may read for any site and report a false address or title. It can use as much CPU
-and memory as the program may. System fonts are out of its reach, so SVG text that needs them is
-not drawn. `browser/native/tests/sandbox.rs` tests each protection above against the real
+address with that site's cookies and read the replies, name any page as the one that started a
+request, read the cookies scripts may read for any site, set cookies for any site (not HttpOnly
+ones, and it cannot replace those) and report a false address or title. The renderer stays for
+the window's later pages, typed addresses included, so a page that takes it over sees and
+controls every page opened in that window after it, until that renderer ends. It can use as much
+CPU and memory in its own process as your user may, since no limit is set on it yet, and make the
+broker hold up to the 1.6 GB above. System fonts are out of its reach, so SVG text that needs them
+is not drawn. `browser/native/tests/sandbox.rs` tests each protection above against the real
 program, each layer on its own, with a control run without the sandbox.
 
 The network route is direct: TCP from this computer, the engine's rustls TLS (ring provider,
