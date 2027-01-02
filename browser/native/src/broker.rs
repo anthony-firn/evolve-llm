@@ -309,13 +309,17 @@ fn describe(status: Option<std::process::ExitStatus>) -> String {
 }
 
 /// Start a renderer: a socket pair, this program again with `--renderer`, an empty environment,
-/// the socket as standard input, nothing as standard output and a pipe as standard error.
-fn launch(id: u32, sandbox: bool) -> std::io::Result<Renderer> {
+/// the socket as standard input, nothing as standard output and a pipe as standard error. `fail`
+/// is only ever set in debug builds (`--renderer-fail`).
+fn launch(id: u32, sandbox: bool, fail: Option<&str>) -> std::io::Result<Renderer> {
     let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
     let mut cmd = Command::new("/proc/self/exe");
     cmd.arg("--renderer");
     if !sandbox {
         cmd.arg("--no-sandbox");
+    }
+    if let Some(fail) = fail {
+        cmd.arg(format!("--test-fail={fail}"));
     }
     cmd.env_clear().stdin(Stdio::from(OwnedFd::from(theirs))).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
@@ -669,7 +673,7 @@ impl Broker {
                 let _ = ui.proxy.send_event(UiEvent::Sandbox(Some("renderer did not start".into())));
             }
         };
-        let mut r = match launch(id, self.opts.sandbox) {
+        let mut r = match launch(id, self.opts.sandbox, self.opts.fail.as_deref()) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("error could not start a renderer ({e})");
@@ -877,7 +881,7 @@ mod tests {
     }
 
     fn broker() -> Broker {
-        let opts = Options { url: None, javascript: true, width: 800, height: 600, dpr: 1.0, timeout_ms: 1000.0, verbose: false, headless: None, sandbox: true, probe: None };
+        let opts = Options { url: None, javascript: true, width: 800, height: 600, dpr: 1.0, timeout_ms: 1000.0, verbose: false, headless: None, sandbox: true, probe: None, fail: None };
         Broker { opts, ui: None, client: Rc::new(Client::direct(Policy::public(), None)), panics: Panics::default(), next_id: 1, size: (800, 600, 1.0), last_url: String::new(), shot_failed: false, ended: 0 }
     }
 

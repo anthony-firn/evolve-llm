@@ -62,6 +62,9 @@ pub struct Options {
     pub sandbox: bool,
     /// Debug builds: an action the first renderer runs after lock-down (tests of the broker)
     pub probe: Option<String>,
+    /// Debug builds: the `--test-fail=` each renderer is started with (tests of the fail-closed
+    /// gates)
+    pub fail: Option<String>,
 }
 
 /// The window's end of the engine thread.
@@ -604,7 +607,7 @@ mod tests {
         let shot = std::env::temp_dir().join(format!("evolve-in-process-{}.png", std::process::id()));
         let headless = Headless { dump_text: false, screenshot: Some(shot.clone()), scroll: 0, hold: false };
         let url = "data:text/html,<body style=background:%23123456>x".to_string();
-        let opts = Options { url: Some(url), javascript: true, width: 64, height: 48, dpr: 1.0, timeout_ms: 10_000.0, verbose: false, headless: Some(headless), sandbox: false, probe: None };
+        let opts = Options { url: Some(url), javascript: true, width: 64, height: 48, dpr: 1.0, timeout_ms: 10_000.0, verbose: false, headless: Some(headless), sandbox: false, probe: None, fail: None };
         let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
         spawn(opts, rx, None).join().unwrap();
         let png = std::fs::read(&shot).unwrap();

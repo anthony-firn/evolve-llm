@@ -23,12 +23,16 @@ use url::Url;
 
 pub fn main(args: &[String]) -> ! {
     let mut layers = Layers::ALL;
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+    let mut fail = Fail::default();
     for arg in args {
         match arg.as_str() {
             "--renderer" => {}
             "--no-sandbox" => layers = Layers::NONE,
             #[cfg(debug_assertions)]
             s if s.starts_with("--layers=") => layers = Layers::parse(&s["--layers=".len()..]).unwrap_or_else(|| exit_with("unknown layer", 2)),
+            #[cfg(debug_assertions)]
+            s if s.starts_with("--test-fail=") => fail = Fail::parse(&s["--test-fail=".len()..]).unwrap_or_else(|| exit_with("unknown test failure", 2)),
             _ => exit_with("unknown renderer option", 2),
         }
     }
@@ -37,7 +41,7 @@ pub fn main(args: &[String]) -> ! {
     }
     let mut report = Report::default();
     sandbox::prepare(layers, &mut report);
-    let engine = std::thread::Builder::new().name("engine".into()).stack_size(session::ENGINE_STACK).spawn(move || engine_thread(layers, report));
+    let engine = std::thread::Builder::new().name("engine".into()).stack_size(session::ENGINE_STACK).spawn(move || engine_thread(layers, report, fail));
     match engine {
         // The engine thread ends the process itself; getting here means it panicked.
         Ok(handle) => {
@@ -53,10 +57,32 @@ fn exit_with(message: &str, code: i32) -> ! {
     std::process::exit(code)
 }
 
-fn engine_thread(layers: Layers, mut report: Report) {
+/// Debug builds only, for the tests of the two fail-closed gates (`--test-fail=`): leave seccomp
+/// out while asking for it, so the report says a required layer failed, and with `stay` read
+/// pages anyway, so the broker's refusal is tested on its own. Always off in other builds.
+#[derive(Debug, Clone, Copy, Default)]
+struct Fail {
+    seccomp: bool,
+    stay: bool,
+}
+
+impl Fail {
+    #[cfg(debug_assertions)]
+    fn parse(what: &str) -> Option<Fail> {
+        match what {
+            "seccomp" => Some(Fail { seccomp: true, stay: false }),
+            "seccomp,stay" => Some(Fail { seccomp: true, stay: true }),
+            _ => None,
+        }
+    }
+}
+
+fn engine_thread(layers: Layers, mut report: Report, fail: Fail) {
     // Built before seccomp: nothing from the web has been read yet.
     let engine = Engine::new(session::fonts(&[]), None);
-    if layers.seccomp {
+    if cfg!(debug_assertions) && fail.seccomp {
+        report.problems = "seccomp left out for a test".into();
+    } else if layers.seccomp {
         sandbox::seccomp(&mut report);
     }
     // SAFETY: fd 0 is the channel (checked by channel_ok) and this File becomes its only user:
@@ -65,7 +91,7 @@ fn engine_thread(layers: Layers, mut report: Report) {
     let failed = sandbox::required_failed(layers, &report);
     chan.send(&ToBroker::Hello(report));
     // Fail closed without the broker's say: the report tells it why, and no page is read.
-    if failed {
+    if failed && !(cfg!(debug_assertions) && fail.stay) {
         exit_with("error the renderer could not lock itself down", 1);
     }
     let init = loop {

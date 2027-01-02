@@ -47,9 +47,12 @@ fn builds_without_debug_assertions_refuse_the_probe_options() {
     let out = run(&["--headless", "--renderer-probe", "env", "data:,x"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).starts_with("unknown option --renderer-probe"), "{out:?}");
+    let out = run(&["--headless", "--renderer-fail", "seccomp", "data:,x"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("unknown option --renderer-fail"), "{out:?}");
     #[cfg(target_os = "linux")]
-    {
-        let out = run(&["--renderer", "--layers=fds"]);
+    for option in ["--layers=fds", "--test-fail=seccomp,stay"] {
+        let out = run(&["--renderer", option]);
         assert_eq!(out.status.code(), Some(2), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stderr).starts_with("unknown renderer option"), "{out:?}");
     }

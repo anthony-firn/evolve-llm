@@ -422,6 +422,32 @@ fn each_layer_holds_on_its_own() {
     assert_eq!(r.probe(&open), Outcome::Answer("err 24".into()), "no descriptor free even for an allowed open");
 }
 
+/// The two fail-closed gates, each on its own. A renderer whose required layer failed exits after
+/// its report without reading anything, though the test, playing a broker that ignores the
+/// report, asks it to run a probe. And the broker loads no page in a renderer whose report says
+/// so, even one that stays (`seccomp,stay`, debug builds only).
+#[test]
+fn a_renderer_without_a_required_layer_loads_no_page() {
+    let mut r = Renderer::start(&["--test-fail=seccomp"]);
+    let report = r.hello();
+    assert!(report.fds && report.no_new_privs && !report.seccomp && report.problems == "seccomp left out for a test", "{report:?}");
+    // It may have exited already, so the probe may not even reach it.
+    let _ = r.sock.write_all(&ToRenderer::Probe("env".into()).encode());
+    assert!(r.recv().is_none(), "it read the probe");
+    assert_eq!(r.ended(), Outcome::Exited(1));
+    // Control: one that stays answers.
+    let mut c = Renderer::start(&["--test-fail=seccomp,stay"]);
+    assert!(!c.hello().seccomp);
+    assert!(matches!(c.probe("env"), Outcome::Answer(a) if a.starts_with("ok ")));
+    // The broker's gate alone, then with the renderer's: no page, no renderer replaced, exit 3.
+    for fail in ["seccomp,stay", "seccomp"] {
+        let (out, stdout, stderr) = browser(&["--dump-text", "--renderer-fail", fail, PAGE], &[]);
+        assert_eq!(out.status.code(), Some(3), "{fail}: {stderr}");
+        assert!(stderr.lines().any(|l| l.starts_with("error sandbox failed (seccomp left out for a test). Pages are not loaded")), "{fail}: {stderr}");
+        assert!(!stdout.contains("page text") && !stderr.contains("renderer 1 ended") && !stderr.contains("renderer 2"), "{fail}: {stdout}\n{stderr}");
+    }
+}
+
 /// The renderer still does its job: a page with a script that uses cookies and fetch, every
 /// request going through the test standing in for the broker.
 #[test]

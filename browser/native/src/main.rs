@@ -45,7 +45,7 @@ fn main() {
     // Panic messages can carry page text: print them escaped, like the page's own messages.
     evolve_browser::host::set_panic_hook();
     let mut args = argv.into_iter();
-    let mut opts = Options { url: None, javascript: true, width: 1280, height: 800, dpr: 1.0, timeout_ms: 30_000.0, verbose: false, headless: None, sandbox: true, probe: None };
+    let mut opts = Options { url: None, javascript: true, width: 1280, height: 800, dpr: 1.0, timeout_ms: 30_000.0, verbose: false, headless: None, sandbox: true, probe: None, fail: None };
     let mut headless = false;
     let mut extra = Headless { dump_text: false, screenshot: None, scroll: 0, hold: false };
     while let Some(arg) = args.next() {
@@ -68,6 +68,10 @@ fn main() {
             // Debug builds: a sandbox probe for the first renderer (tests of the broker).
             #[cfg(debug_assertions)]
             "--renderer-probe" => opts.probe = Some(value("--renderer-probe")),
+            // Debug builds: a required layer every renderer leaves out (tests of the fail-closed
+            // gates), `seccomp` or `seccomp,stay`.
+            #[cfg(debug_assertions)]
+            "--renderer-fail" => opts.fail = Some(value("--renderer-fail")),
             "-h" | "--help" => {
                 println!("{HELP}");
                 return;
