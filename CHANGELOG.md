@@ -18,7 +18,7 @@ they are partly sandboxed. On macOS pages still run unsandboxed, and the program
 
 What it does not stop yet. A page that takes over its renderer can ask for any public address
 with that site's cookies and read the replies, read the cookies scripts may read for any site and
-set cookies for any site (not HttpOnly ones, and it cannot replace or push out those). The
+set cookies for any site (not HttpOnly ones, and it cannot replace those). The
 renderer stays for the window's later pages, typed addresses included, until it ends, so such a
 page also sees and controls those. See [the renderer sandbox](docs/browser.md#renderer-sandbox-linux)
 for the rest.
@@ -62,9 +62,10 @@ Engine changes the web panel shares:
   still load (see [browser/API.md](browser/API.md)).
 - The cookie jar keeps at most 180 cookies of 256 KB together for each site (registrable domain)
   and 3000 cookies of 4 MB in all. To make room for a new cookie, the least recently used
-  cookies of its site go first, then those of any site when the jar is full. A cookie a script
-  sets never pushes out an HttpOnly cookie, and one from a page on plain HTTP never pushes out a
-  Secure one: when nothing else can go, that cookie is refused.
+  cookies of its site go first. A full jar takes room from the site that holds the most, so sites
+  with few cookies keep theirs while others fill it. A cookie a script sets never pushes out an
+  HttpOnly cookie of its own site, and one from a page on plain HTTP never pushes out a Secure one
+  of its own site. When nothing else of that site can go, the cookie is refused.
 - Dialog and error text is cut at 2000 bytes, as console messages already were, and so are the
   console errors the engine writes itself, such as uncaught exceptions. Text a page copies stays
   whole.

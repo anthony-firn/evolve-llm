@@ -982,6 +982,80 @@ mod tests {
         assert!(all.len() <= MAX_SITE_BYTES && count(&client) < 100 && all.ends_with(&format!("b99={value}")), "{}", count(&client));
     }
 
+    /// `per` cookies from each of `n` sites, `https://s00.test/` and on.
+    fn fill_sites(client: &Client, n: usize, per: usize, flags: &str) {
+        for s in 0..n {
+            let site = url(&format!("https://s{s:02}.test/"));
+            for i in 0..per {
+                client.store_cookies(&site, &set_cookie(&[&format!("k{i}=1; Path=/{flags}")]));
+            }
+        }
+    }
+
+    #[test]
+    fn at_the_global_cap_the_site_with_the_most_cookies_loses_them() {
+        // Seventeen sites fill the jar and use their cookies again and again, after the bank's
+        // login was last used. The bank keeps it and can add another.
+        let client = Client::direct(Policy::public(), None);
+        let use_all = |client: &Client| (0..17).for_each(|s| drop(sent(client, &format!("https://s{s:02}.test/"))));
+        fill_sites(&client, 17, MAX_SITE_COOKIES, "; Secure");
+        client.store_cookies(&url("https://bank.test/"), &set_cookie(&["sid=1; Path=/; Secure; HttpOnly"]));
+        assert_eq!(sent(&client, "https://bank.test/"), "sid=1");
+        use_all(&client);
+        for s in 0..17 {
+            for i in 0..10 {
+                client.store_cookies(&url(&format!("https://s{s:02}.test/")), &set_cookie(&[&format!("n{i}=1; Path=/; Secure")]));
+            }
+        }
+        use_all(&client);
+        client.store_cookies(&url("https://bank.test/"), &set_cookie(&["csrf=1; Path=/; Secure"]));
+        assert_eq!((sent(&client, "https://bank.test/").as_str(), count(&client)), ("sid=1; csrf=1", MAX_COOKIES));
+        // Filled by size, the site with the most bytes loses them, not the one with the most
+        // cookies.
+        let client = Client::direct(Policy::public(), None);
+        let many = url("https://many.test/");
+        for i in 0..170 {
+            client.store_cookies(&many, &set_cookie(&[&format!("m{i}=1; Path=/")]));
+        }
+        let value = "v".repeat(4000);
+        for s in 0..17 {
+            for i in 0..64 {
+                client.store_cookies(&url(&format!("https://s{s:02}.test/")), &set_cookie(&[&format!("b{i}={value}; Path=/")]));
+            }
+        }
+        assert!(client.jar.borrow().bytes() <= MAX_JAR_BYTES && count(&client) < 17 * 64 + 170);
+        assert_eq!(sent(&client, "https://many.test/").split("; ").count(), 170);
+    }
+
+    #[test]
+    fn other_sites_filling_the_jar_do_not_block_a_new_cookie() {
+        // Before, a script's cookie could push out no HttpOnly cookie and a cookie from a page on
+        // plain HTTP no Secure one, so a jar full of such cookies refused both.
+        let client = Client::direct(Policy::public(), None);
+        fill_sites(&client, 17, MAX_SITE_COOKIES, "; Secure; HttpOnly");
+        assert_eq!(count(&client), MAX_COOKIES);
+        client.set_script_cookie(&url("https://fresh.test/"), "pref=1");
+        assert_eq!(client.script_cookies(&url("https://fresh.test/")), "pref=1");
+        client.store_cookies(&url("http://plain.test/"), &set_cookie(&["sid=1; Path=/"]));
+        assert_eq!(sent(&client, "http://plain.test/"), "sid=1");
+        assert_eq!(count(&client), MAX_COOKIES);
+        // A site's own HttpOnly cookies still never make room for its script's cookie, even when
+        // it holds the most cookies: the next site gives one up.
+        let client = Client::direct(Policy::public(), None);
+        let big = url("https://big.test/");
+        for i in 0..MAX_SITE_COOKIES - 1 {
+            client.store_cookies(&big, &set_cookie(&[&format!("h{i}=1; Path=/; HttpOnly")]));
+        }
+        fill_sites(&client, 17, 165, "");
+        for i in 0..MAX_COOKIES - (MAX_SITE_COOKIES - 1) - 17 * 165 {
+            client.store_cookies(&url("https://s17.test/"), &set_cookie(&[&format!("k{i}=1")]));
+        }
+        assert_eq!(count(&client), MAX_COOKIES);
+        client.set_script_cookie(&big, "x=1");
+        assert_eq!(client.script_cookies(&big), "x=1");
+        assert_eq!((sent(&client, "https://big.test/").split("; ").count(), count(&client)), (MAX_SITE_COOKIES, MAX_COOKIES));
+    }
+
     #[test]
     fn a_host_with_a_trailing_dot_is_the_same_site() {
         let client = Client::direct(Policy::public(), None);

@@ -16,9 +16,12 @@
 //! - Each site (registrable domain, from the public suffix list) keeps at most
 //!   MAX_SITE_COOKIES cookies of MAX_SITE_BYTES, and the jar MAX_COOKIES of MAX_JAR_BYTES. To
 //!   make room for a new cookie a site over its cap loses its own least recently used cookies,
-//!   those without Secure first, and a full jar the least recently used cookies of any site. A
-//!   script's cookie never pushes out an HttpOnly one, nor a cookie from a page that is not secure
-//!   a Secure one: when nothing else can go, that cookie is refused.
+//!   those without Secure first, and a full jar loses cookies of the site that holds the most
+//!   (by count, or by size when the jar is full by size) in the same order. So sites with few
+//!   cookies keep them while others fill the jar. A script's cookie never pushes out an HttpOnly
+//!   cookie of its own site, nor a cookie from a page that is not secure a Secure one: when
+//!   nothing else of its site can go, that cookie is refused. Other sites filling the jar never
+//!   make it refuse one.
 //!
 //! Parsing, domain and path matching and expiry come from the `cookie_store` crate. The jar keeps
 //! the cookies itself, because `cookie_store` leaves the host-only flag out of a cookie's
@@ -28,6 +31,7 @@ use super::policy;
 use cookie::time::OffsetDateTime;
 use cookie_store::{Cookie, CookieDomain};
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use url::Url;
 
 /// Who sets or reads a cookie.
@@ -48,6 +52,7 @@ pub const MAX_COOKIES: usize = 3000;
 pub const MAX_JAR_BYTES: usize = 4 << 20;
 /// What one site keeps, as other browsers do (about 180 cookies), so one site cannot fill the jar
 /// and push out other sites' cookies. Filling it takes at least 17 sites by count and 16 by size.
+/// A full jar then takes room from the sites with the most.
 pub const MAX_SITE_COOKIES: usize = 180;
 pub const MAX_SITE_BYTES: usize = 256 << 10;
 
@@ -68,6 +73,8 @@ pub struct Jar {
     entries: Vec<Entry>,
     /// Their `bytes` together
     bytes: usize,
+    /// The count and `bytes` of each site's cookies
+    sites: HashMap<String, (usize, usize)>,
     /// Counts the jar's operations: the order cookies were created and used in.
     clock: u64,
 }
@@ -119,6 +126,7 @@ impl Jar {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.sites.clear();
         self.bytes = 0;
     }
 
@@ -174,21 +182,31 @@ impl Jar {
     fn remove(&mut self, i: usize) -> Entry {
         let e = self.entries.remove(i);
         self.bytes -= e.bytes;
+        if let Some(site) = self.sites.get_mut(&e.site) {
+            *site = (site.0 - 1, site.1 - e.bytes);
+            if site.0 == 0 {
+                self.sites.remove(&e.site);
+            }
+        }
         e
     }
 
+    /// The count and bytes of a site's cookies.
+    fn usage(&self, site: &str) -> (usize, usize) {
+        self.sites.get(site).copied().unwrap_or_default()
+    }
+
     /// Add `entry`, making room within the caps. Expired cookies go first. A site over
-    /// MAX_SITE_COOKIES or MAX_SITE_BYTES then loses its own least recently used cookies, those
-    /// without Secure before those with it (RFC 6265bis's order), and a jar over MAX_COOKIES or
-    /// MAX_JAR_BYTES the least recently used cookies of any site. Only cookies `may_go` accepts
-    /// are pushed out: not an HttpOnly cookie for a script's cookie, nor a Secure one for a cookie
-    /// from a page on plain HTTP, as those could not remove them any other way. False, and nothing
-    /// but expired cookies removed, when those cannot make room.
+    /// MAX_SITE_COOKIES or MAX_SITE_BYTES then loses its own cookies, and a jar over MAX_COOKIES
+    /// or MAX_JAR_BYTES those of the site holding the most cookies, or the most bytes when only
+    /// MAX_JAR_BYTES is passed (`next_to_go`). Of the new cookie's own site only cookies `may_go`
+    /// accepts are pushed out: not an HttpOnly cookie for a script's cookie, nor a Secure one for
+    /// a cookie from a page on plain HTTP, as those could not remove them any other way. False,
+    /// and nothing but expired cookies removed, when those cannot make room in its site. As a
+    /// site's cap is far below the jar's, other sites' cookies can always make room in the jar.
     fn admit(&mut self, entry: Entry, may_go: impl Fn(&Entry) -> bool) -> bool {
-        let usage = |jar: &Jar, pick: &dyn Fn(&Entry) -> bool| jar.entries.iter().filter(|e| pick(e)).fold((0, 0), |(n, b), e| (n + 1, b + e.bytes));
-        let of_site = |e: &Entry| e.site == entry.site;
         let site_full = |jar: &Jar| {
-            let (count, bytes) = usage(jar, &of_site);
+            let (count, bytes) = jar.usage(&entry.site);
             count >= MAX_SITE_COOKIES || bytes + entry.bytes > MAX_SITE_BYTES
         };
         let jar_full = |jar: &Jar| jar.entries.len() >= MAX_COOKIES || jar.bytes + entry.bytes > MAX_JAR_BYTES;
@@ -197,31 +215,42 @@ impl Jar {
             while let Some(i) = self.entries.iter().position(|e| e.cookie.expires.expires_by(&now)) {
                 self.remove(i);
             }
-        }
-        // Whether pushing out every cookie that may go would make room, before any goes.
-        let room = |all: (usize, usize), free: (usize, usize), count: usize, bytes: usize| all.0 - free.0 < count && all.1 - free.1 + entry.bytes <= bytes;
-        let site_free = |e: &Entry| of_site(e) && may_go(e);
-        if !room(usage(self, &of_site), usage(self, &site_free), MAX_SITE_COOKIES, MAX_SITE_BYTES) || !room(usage(self, &|_| true), usage(self, &may_go), MAX_COOKIES, MAX_JAR_BYTES) {
-            return false;
+            // Whether pushing out every cookie of its site that may go would make room there,
+            // before any goes.
+            let (count, bytes) = self.usage(&entry.site);
+            let free = self.entries.iter().filter(|e| e.site == entry.site && may_go(e)).fold((0, 0), |(n, b), e| (n + 1, b + e.bytes));
+            if count - free.0 >= MAX_SITE_COOKIES || bytes - free.1 + entry.bytes > MAX_SITE_BYTES {
+                return false;
+            }
         }
         while site_full(self) {
-            let Some(i) = self.least_used(&site_free, true) else { return false };
+            let Some(i) = self.next_to_go(|e| e.site == entry.site && may_go(e), false, &may_go) else { return false };
             self.remove(i);
         }
         while jar_full(self) {
-            let Some(i) = self.least_used(&may_go, false) else { return false };
+            let by_bytes = self.entries.len() < MAX_COOKIES;
+            let Some(i) = self.next_to_go(|e| e.site != entry.site || may_go(e), by_bytes, &may_go) else { return false };
             self.remove(i);
         }
         self.bytes += entry.bytes;
+        let site = self.sites.entry(entry.site.clone()).or_default();
+        *site = (site.0 + 1, site.1 + entry.bytes);
         self.entries.push(entry);
         true
     }
 
-    /// The least recently used of the cookies `pick` accepts, the older one when two were used
-    /// together, and with `secure_last` those without Secure first.
-    fn least_used(&self, pick: impl Fn(&Entry) -> bool, secure_last: bool) -> Option<usize> {
+    /// Of the cookies `pick` accepts, the one to push out first: one of the site holding the most
+    /// cookies (with `by_bytes` the most bytes, counted in whole MAX_COOKIE_BYTES so that sites
+    /// within one large cookie of each other hold as much), in that site those `may_go` refuses
+    /// last, then those without Secure before those with it (RFC 6265bis's order), then the least
+    /// recently used, and the older one when two were used together.
+    fn next_to_go(&self, pick: impl Fn(&Entry) -> bool, by_bytes: bool, may_go: &impl Fn(&Entry) -> bool) -> Option<usize> {
+        let size = |e: &Entry| {
+            let (count, bytes) = self.usage(&e.site);
+            if by_bytes { bytes / MAX_COOKIE_BYTES } else { count }
+        };
         let entries = self.entries.iter().enumerate().filter(|(_, e)| pick(e));
-        entries.min_by_key(|(_, e)| (secure_last && e.cookie.secure() == Some(true), e.used, e.created)).map(|(i, _)| i)
+        entries.min_by_key(|(_, e)| (Reverse(size(e)), !may_go(e), e.cookie.secure() == Some(true), e.used, e.created)).map(|(i, _)| i)
     }
 
     /// `name=value` for each cookie a request to `url` (Api::Http) or a script on it (Api::Script)
