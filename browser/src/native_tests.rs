@@ -387,6 +387,35 @@ fn a_form_a_page_queued_does_not_post_as_the_next_pages_site() {
 }
 
 #[test]
+fn page_script_cannot_replace_or_expire_an_http_only_cookie() {
+    static PAGES: Pages = &[(
+        "/",
+        "text/html",
+        "<!doctype html><title>wait</title><script>(async () => { \
+         document.cookie = 'sid=evil; path=/'; \
+         document.cookie = 'keep=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'; \
+         document.cookie = 'mine=2; path=/'; \
+         await fetch('/after'); document.title = 'done ' + document.cookie })()</script>",
+    )];
+    let server = serve(true, PAGES);
+    let origin = format!("https://localhost:{}/", server.port);
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        // The site set these itself with HttpOnly, which keeps them from page scripts.
+        for cookie in ["sid=secret; HttpOnly; Path=/", "keep=1; HttpOnly; Path=/"] {
+            client.jar.borrow_mut().parse(cookie, &Url::parse(&origin).unwrap()).unwrap();
+        }
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&origin);
+        settle(&mut engine, &notify, |e| e.snapshot(100)["title"].as_str().is_some_and(|t| t.starts_with("done"))).await;
+        let heads = server.heads.lock().unwrap();
+        let after = heads.iter().find(|h| h.starts_with("GET /after ")).expect("the page's request");
+        assert_eq!(cookie_pairs(after), ["keep=1", "mine=2", "sid=secret"], "{after:?}");
+        assert_eq!(engine.snapshot(100)["title"].as_str(), Some("done mine=2"));
+    });
+}
+
+#[test]
 fn page_script_cannot_break_the_request_head() {
     // Each try would add a header of its own, smuggle a second request line, or send a header
     // name or byte that servers and proxies split differently. A method override may not name a

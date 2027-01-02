@@ -345,7 +345,14 @@ impl Client {
         if raw.http_only() == Some(true) {
             return;
         }
-        if self.jar.borrow_mut().insert_raw(&raw, url).is_ok() {
+        let Ok(cookie) = cookie_store::Cookie::try_from_raw_cookie(&raw, url) else { return };
+        let mut jar = self.jar.borrow_mut();
+        // cookie_store only guards HttpOnly cookies from writes through addresses that are not
+        // http or https, and a page's address is, so a script could replace or expire one.
+        if jar.get(&String::from(&cookie.domain), &cookie.path, cookie.name()).is_some_and(|old| old.http_only() == Some(true)) {
+            return;
+        }
+        if jar.insert(cookie.into_owned(), url).is_ok() {
             self.cookies_changed.set(true);
         }
     }
