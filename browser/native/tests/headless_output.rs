@@ -38,6 +38,22 @@ fn page_text_is_printed_escaped() {
     assert!(stdout.contains(r"body \x1b[31mred \\x1b"), "{stdout}");
 }
 
+/// The text dump keeps the soft hyphen and the zero-width non-joiner and joiner, which are part of
+/// words and emoji, in the title and the text. Console messages on stderr still show them as
+/// escapes.
+#[test]
+fn the_text_dump_keeps_soft_hyphens_and_joiners() {
+    let script = "const w = 'soft' + String.fromCharCode(0xad) + 'hyphen zw' + String.fromCharCode(0x200c) + 'nj zw' + String.fromCharCode(0x200d) + 'j'; \
+        document.title = w; document.body.textContent = w; console.error(w);";
+    let url = format!("data:text/html,<body><script>{script}</script>");
+    let out = Command::new(env!("CARGO_BIN_EXE_evolve-browser-native")).args(["--headless", "--dump-text", "--timeout", "15", &url]).output().expect("run evolve-browser-native");
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let word = "soft\u{ad}hyphen zw\u{200c}nj zw\u{200d}j";
+    assert_eq!(stdout.lines().next(), Some(word), "{stdout}");
+    assert!(stdout.lines().skip(3).any(|l| l.contains(word)), "{stdout}");
+    assert!(stderr.contains(r"soft\xadhyphen zw\u{200c}nj zw\u{200d}j"), "{stderr}");
+}
+
 /// Builds without debug assertions (release builds) carry no sandbox probes: the options that run
 /// one are refused. Runs only in such a build, for example `cargo test --release`.
 #[cfg(not(debug_assertions))]

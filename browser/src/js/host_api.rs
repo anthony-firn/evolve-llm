@@ -904,14 +904,15 @@ fn fetch(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
                 let k = pair.get(0, ctx)?.to_string(ctx)?.to_std_string_lossy();
                 let v = pair.get(1, ctx)?.to_string(ctx)?.to_std_string_lossy();
                 let v = v.trim_matches([' ', '\t', '\r', '\n']).to_string();
-                // Headers pages may not set are dropped without a word, as the Fetch standard's
-                // Headers does, before the check below could throw for them: the prelude joins
-                // two Set-Cookie headers with a line break.
+                // Checked first, then dropped without a word when pages may not set it, as the
+                // Fetch standard's Headers does. The prelude joins two Set-Cookie headers with a
+                // line break, so each of those lines is checked on its own.
+                let valid = if k.eq_ignore_ascii_case("set-cookie") { v.split('\n').all(http::valid_header_value) } else { http::valid_header_value(&v) };
+                if !http::is_token(&k) || !valid {
+                    return Err(JsNativeError::typ().with_message("Failed to fetch: invalid header").into());
+                }
                 if crate::net::policy::forbidden_request_header(&k, &v) {
                     continue;
-                }
-                if !http::is_token(&k) || !http::valid_header_value(&v) {
-                    return Err(JsNativeError::typ().with_message("Failed to fetch: invalid header").into());
                 }
                 headers.push((k, v));
             }

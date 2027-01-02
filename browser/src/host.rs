@@ -91,9 +91,22 @@ const INVISIBLE: &[(char, char)] = &[
 /// hide text, write something that reads as one of these escapes, or start a line that reads as
 /// the program's own. Tabs stay, and with `lines` newlines too (a text dump).
 pub fn printable(text: &str, lines: bool) -> std::borrow::Cow<'_, str> {
+    escape(text, lines, false)
+}
+
+/// `printable` for the text dump (`--dump-text`), which also keeps the soft hyphen (U+00AD) and
+/// the zero-width non-joiner and joiner (U+200C, U+200D): they are part of words in many
+/// languages and of emoji. Other output (console messages, dialogs, errors, the window title)
+/// still shows them as escapes.
+pub fn printable_dump(text: &str, lines: bool) -> std::borrow::Cow<'_, str> {
+    escape(text, lines, true)
+}
+
+fn escape(text: &str, lines: bool, words: bool) -> std::borrow::Cow<'_, str> {
     let escaped = |c: char| match c {
         '\t' => false,
         '\n' => !lines,
+        '\u{ad}' | '\u{200c}' | '\u{200d}' if words => false,
         '\\' | '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' => true,
         ' '..='~' => false,
         c => INVISIBLE.iter().any(|&(first, last)| (first..=last).contains(&c)),
@@ -115,21 +128,25 @@ pub fn printable(text: &str, lines: bool) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
-/// Print each panic on one line with its message escaped by `printable` and where it happened
-/// (then a backtrace when RUST_BACKTRACE asks for one). A panic inside the engine can carry page
-/// text (a Boa or Blitz bug on some page), which must not reach the terminal raw. Panics caught
-/// with `catch_unwind` are still caught.
+/// Print each panic on one line with its message cut to TEXT_LIMIT bytes and escaped by
+/// `printable`, and where it happened (then a backtrace when RUST_BACKTRACE asks for one). A
+/// panic inside the engine can carry page text (a Boa or Blitz bug on some page), which must not
+/// reach the terminal raw. A stderr that cannot be written is ignored: `eprintln!` would panic
+/// inside the hook, and that aborts the program. Panics caught with `catch_unwind` are still
+/// caught.
 pub fn set_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
+        use std::io::Write;
         let payload = info.payload();
         let message = payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str)).unwrap_or("Box<dyn Any>");
         let place = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
         let thread = std::thread::current();
         let name = printable(thread.name().unwrap_or("<unnamed>"), false).into_owned();
-        eprintln!("thread '{name}' panicked at {}: {}", printable(&place, false), printable(message, false));
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(stderr, "thread '{name}' panicked at {}: {}", printable(&place, false), printable(&clip(message.to_string()), false));
         let backtrace = std::backtrace::Backtrace::capture();
         if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
-            eprintln!("{backtrace}");
+            let _ = writeln!(stderr, "{backtrace}");
         }
     }));
 }
@@ -302,7 +319,35 @@ impl ShellProvider for PageShell {
 
 #[cfg(test)]
 mod tests {
-    use super::{emit, printable, OutEvent, OUT};
+    use super::{emit, printable, printable_dump, OutEvent, OUT};
+
+    /// The panic hook prints one line with the message cut and escaped, and a stderr that cannot
+    /// be written (its reader gone) does not turn a panic into an abort. The test runs its own
+    /// binary again as the child that panics.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_panic_prints_one_cut_escaped_line_and_survives_a_closed_stderr() {
+        const CHILD: &str = "EVOLVE_PANIC_HOOK_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            super::set_panic_hook();
+            panic!("osc \u{1b}]0;owned\u{7} {}", "long ".repeat(1000));
+        }
+        let name = "host::tests::a_panic_prints_one_cut_escaped_line_and_survives_a_closed_stderr";
+        let child = |stderr: std::process::Stdio| {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", name, "--nocapture", "--test-threads=1"]).env(CHILD, "1").env_remove("RUST_BACKTRACE").env_remove("RUST_LIB_BACKTRACE");
+            cmd.stdout(std::process::Stdio::null()).stderr(stderr);
+            cmd
+        };
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let status = child(writer.into()).status().unwrap();
+        assert_eq!(status.code(), Some(101), "the child's test should fail, not abort: {status:?}");
+        let out = child(std::process::Stdio::piped()).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let line = stderr.lines().find(|l| l.contains(" panicked at ")).unwrap_or_else(|| panic!("{stderr}"));
+        assert!(line.contains(r"osc \x1b]0;owned\x07 long long") && line.ends_with('\u{2026}') && line.len() < super::TEXT_LIMIT + 200, "{line}");
+    }
 
     #[test]
     fn printable_escapes_what_a_terminal_would_act_on() {
@@ -310,6 +355,11 @@ mod tests {
         assert_eq!(printable("a\x1b]52;c;aGk=\x07b\u{9b}2J\u{7f}", false), r"a\x1b]52;c;aGk=\x07b\x9b2J\x7f");
         assert_eq!(printable("one\r\ntwo\u{2028}three", false), r"one\r\ntwo\u{2028}three");
         assert_eq!(printable("one\r\ntwo", true), "one\\r\ntwo");
+        // The text dump keeps what is part of words, nothing else.
+        let words = "Stra\u{ad}\u{df}e \u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645} \u{1f469}\u{200d}\u{1f4bb}";
+        assert_eq!(printable_dump(words, true), words);
+        assert_eq!(printable(words, true), words.replace('\u{ad}', r"\xad").replace('\u{200c}', r"\u{200c}").replace('\u{200d}', r"\u{200d}"));
+        assert_eq!(printable_dump("a\u{200b}\u{202e}\u{1b}\nb", false), r"a\u{200b}\u{202e}\x1b\nb");
         assert_eq!(printable("\u{202e}exe.txt\u{2066}\u{200f}\u{61c}", true), r"\u{202e}exe.txt\u{2066}\u{200f}\u{61c}");
     }
 

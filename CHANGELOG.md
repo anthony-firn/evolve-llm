@@ -44,10 +44,11 @@ Engine changes the web panel shares:
   own, and names such as `Transfer-Encoding ` with a trailing space or `Host` with a tab got past
   the forbidden header list. A method override header that names a forbidden method is dropped.
 - A GET or HEAD request with a body is refused by the engine itself, so a page that replaces
-  `String.prototype.toUpperCase` can no longer send one. Forbidden request headers are dropped
-  without an error, so two `Set-Cookie` headers no longer make `fetch()` throw. A `Blob` type with
-  a line break in it is emptied, so `sendBeacon()` sends such a blob without a Content-Type
-  instead of throwing.
+  `String.prototype.toUpperCase` can no longer send one. Forbidden request headers are checked,
+  then dropped without an error, as the Fetch standard does: two `Set-Cookie` headers no longer
+  make `fetch()` throw, and a forbidden header whose value holds NUL, CR or LF still does. A
+  `Blob` type with a line break in it is emptied, so `sendBeacon()` sends such a blob without a
+  Content-Type instead of throwing.
 - A cookie whose text holds a control character, NUL included, is ignored, whether a page sets it
   or a server does. One such cookie made the engine leave out every cookie for its site.
 - `document.cookie` can no longer replace or expire a cookie the site set as HttpOnly.
@@ -76,7 +77,10 @@ The native program on Linux and macOS:
   escapes such as `\x1b` or `\\`. A page could send the terminal that started the browser escape
   sequences, for example one some terminals take as a clipboard write. Each console message,
   dialog and error stays on one line. The text of `--dump-text` keeps its line breaks, so tools
-  must not read the dump as log lines.
+  must not read the dump as log lines. The title and text of `--dump-text` keep soft hyphens and
+  zero-width joiners and non-joiners, which are part of words and emoji.
+- Panic messages are cut at 2000 bytes, and a panic while stderr cannot be written does not
+  become an abort.
 
 Native window only, on macOS (the web panel gets none of these):
 

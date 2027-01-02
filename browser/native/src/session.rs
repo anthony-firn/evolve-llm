@@ -460,12 +460,13 @@ pub fn print_scroll(s: &ScrollStats) {
 }
 
 /// The text dump of a headless run, escaped once, here: the title and address on one line each,
-/// the page text keeping its line breaks.
+/// the page text keeping its line breaks. The title and text keep soft hyphens and zero-width
+/// joiners (`host::printable_dump`).
 pub fn print_text(title: &str, url: &str, text: &str) {
-    println!("{}", host::printable(title, false));
+    println!("{}", host::printable_dump(title, false));
     println!("{}", host::printable(url, false));
     println!();
-    println!("{}", host::printable(text, true));
+    println!("{}", host::printable_dump(text, true));
 }
 
 pub fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
