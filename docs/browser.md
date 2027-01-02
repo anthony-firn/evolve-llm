@@ -358,8 +358,11 @@ request, read the cookies scripts may read for any site, set cookies for any sit
 ones, and it cannot replace those) and report a false address or title. Any page, taken over or
 not, can still push another site's cookies out of the jar, HttpOnly and Secure ones included, by
 loading from so many sites whose servers set cookies that none of them holds more than that site.
-About 3000 sites that each set one cookie, or about 1000 that each set one of 4 KB, reach a site
-that holds a single small cookie, and fewer reach a site that holds more. Each name under a suffix
+A site that holds k cookies starts to lose them once about 3000 / k sites holding as many have set
+theirs, so about 3000 sites of one cookie reach a site with one, and 16 full sites of 180 reach a
+site at that cap. By size, about 1050 sites that each set one cookie of 4 KB reach a site whose
+cookies come to less than 4 KB. Against a site whose cookies are Secure, all of this needs the
+flooding cookies to be Secure as well. Each name under a suffix
 on the public suffix list, such as a hosting service's, is a site of its own, so a determined page
 can do this. A page that takes over its renderer can do the same without any server, by setting
 cookies for about 3000 hosts of different sites itself. That way it can push out every cookie of
