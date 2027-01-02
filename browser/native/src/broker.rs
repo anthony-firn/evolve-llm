@@ -36,10 +36,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc::{channel, unbounded_channel, Receiver, UnboundedReceiver, UnboundedSender};
 use url::Url;
 
-/// Bytes the broker may hold for one renderer that it has not read yet: replies, answers and the
-/// window's commands. A renderer that stops reading its channel is ended past this. It is larger
-/// than any one reply (a 64 MB body and an 8 MB address), so only a renderer that leaves several
-/// large replies unread gets there.
+/// Bytes the broker may hold for one renderer that it has not written to it yet, replies left out:
+/// answers and the window's commands. A renderer that stops reading its channel is ended past
+/// this. Replies do not count, so an honest renderer busy in a long script is not ended when
+/// several large replies arrive. They are bounded another way: each belongs to one of at most
+/// MAX_IN_FLIGHT open requests, and a request stays open until its reply is written, so at most
+/// 16 replies of at most a 64 MB body, an 8 MB address and their headers wait at once.
 const QUEUE_LIMIT: usize = 256 << 20;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How recent a person's input must be for a navigation to count as theirs (Sec-Fetch-User).
@@ -119,6 +121,14 @@ impl Outgoing {
             Outgoing::Msg(b) | Outgoing::Reply(b, _) | Outgoing::Answer(b) => b,
         }
     }
+
+    /// The bytes QUEUE_LIMIT counts: all but replies.
+    fn counted(&self) -> usize {
+        match self {
+            Outgoing::Reply(..) => 0,
+            other => other.bytes().len(),
+        }
+    }
 }
 
 /// What the broker holds for one renderer until it is written to the channel. A request stops
@@ -126,7 +136,7 @@ impl Outgoing {
 /// are never above the renderer's own.
 #[derive(Default)]
 struct Held {
-    /// Bytes queued and not written yet
+    /// Bytes queued and not written yet, replies left out (QUEUE_LIMIT)
     queued: Cell<usize>,
     /// Requests in flight and their `ipc::request_size` together
     requests: Cell<usize>,
@@ -156,7 +166,8 @@ struct Renderer {
     child: Child,
     out: UnboundedSender<Outgoing>,
     held: Rc<Held>,
-    /// One message at a time: the reader waits for the loop before it reads the next.
+    /// A channel of one: while the loop handles a message, one more can wait here decoded and the
+    /// reader can have read and decoded the next, which then waits for room.
     incoming: Receiver<Incoming>,
     fetched: UnboundedReceiver<(u32, usize, Result<FetchResponse, String>)>,
     fetched_tx: UnboundedSender<(u32, usize, Result<FetchResponse, String>)>,
@@ -181,9 +192,10 @@ impl Drop for Renderer {
 }
 
 impl Renderer {
-    /// Queue bytes for the renderer. Err once more than QUEUE_LIMIT wait to be written.
+    /// Queue bytes for the renderer. Err once more than QUEUE_LIMIT bytes other than replies wait
+    /// to be written.
     fn queue(&self, item: Outgoing) -> Result<(), String> {
-        let n = item.bytes().len();
+        let n = item.counted();
         // A writer that has stopped means the renderer has gone; its channel says why.
         if self.out.send(item).is_ok() {
             self.held.queued.set(self.held.queued.get() + n);
@@ -338,7 +350,7 @@ fn launch(id: u32, sandbox: bool, fail: Option<&str>) -> std::io::Result<Rendere
             if wr.write_all(item.bytes()).await.is_err() {
                 break;
             }
-            written.queued.set(written.queued.get() - item.bytes().len());
+            written.queued.set(written.queued.get() - item.counted());
             match item {
                 Outgoing::Reply(_, size) => {
                     written.requests.set(written.requests.get() - 1);
@@ -892,7 +904,23 @@ mod tests {
         assert!(r.send(ToRenderer::Shutdown).is_ok());
         assert!(r.queue(Outgoing::Msg(vec![0; QUEUE_LIMIT / 2])).is_ok());
         assert_eq!(r.held.queued.get(), QUEUE_LIMIT / 2 + 5);
-        assert_eq!(r.queue(Outgoing::Reply(vec![0; QUEUE_LIMIT / 2], 0)).unwrap_err(), "did not read the 256 MB the broker had for it");
+        assert_eq!(r.queue(Outgoing::Answer(vec![0; QUEUE_LIMIT / 2])).unwrap_err(), "did not read the 256 MB the broker had for it");
+        let _ = { r }.kill();
+    }
+
+    #[test]
+    fn replies_a_busy_renderer_has_not_read_do_not_end_it() {
+        // An honest renderer in a long script reads nothing for a while, and the replies to all
+        // its open requests wait for it, more than QUEUE_LIMIT together.
+        let (r, _unread) = renderer();
+        for _ in 0..MAX_IN_FLIGHT {
+            r.open(0).unwrap();
+            assert!(r.queue(Outgoing::Reply(vec![0; 32 << 20], 0)).is_ok());
+        }
+        assert_eq!(r.held.queued.get(), 0);
+        // No request is open beyond them, so no reply can come beyond them.
+        assert!(r.open(0).is_err());
+        assert!(r.send(ToRenderer::Shutdown).is_ok());
         let _ = { r }.kill();
     }
 
