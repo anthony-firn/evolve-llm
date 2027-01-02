@@ -511,7 +511,7 @@ impl Client {
         }
         headers.push(("Accept-Encoding".into(), "gzip, deflate, br".into()));
         for (k, v) in &req.headers {
-            if !policy::forbidden_request_header(k) || req.mode != Mode::Cors && k.starts_with("Access-Control-Request") {
+            if !policy::forbidden_request_header(k, v) || req.mode != Mode::Cors && k.starts_with("Access-Control-Request") {
                 headers.push((k.clone(), v.clone()));
             }
         }
@@ -583,7 +583,7 @@ impl Client {
             target.push_str(q);
         }
         let headers = self.request_headers(req, cookie, cors_origin);
-        let bytes = http::build_request(&req.method, &target, &host_header, &headers, &req.body);
+        let bytes = http::build_request(&req.method, &target, &host_header, &headers, &req.body)?;
 
         let _slot = self.acquire(&key, req.dest).await;
         for attempt in 0..2 {

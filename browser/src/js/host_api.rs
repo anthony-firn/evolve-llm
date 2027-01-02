@@ -3,7 +3,7 @@
 
 use super::{js_str, with_host, HistoryOp, PageState};
 use crate::host::{self, OutEvent, Task};
-use crate::net::{Credentials, FetchRequest, Mode, Redirect};
+use crate::net::{http, Credentials, FetchRequest, Mode, Redirect};
 use blitz_dom::{local_name, ns, BaseDocument, LocalName, NodeData, NodeId, QualName, ScrollBehavior, ScrollLogicalPosition};
 use blitz_traits::events::DomEvent;
 use boa_engine::object::builtins::{JsArray, JsUint8Array};
@@ -887,6 +887,12 @@ fn request_frame(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValu
 fn fetch(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let id = arg_num(args, 0) as u32;
     let method = arg_str(args, 1, ctx)?.to_ascii_uppercase();
+    // The method and headers go into the request head as they are. One that is not valid HTTP
+    // could end a line early and add headers or a second request of its own, so it is refused
+    // here, where page values reach the host (the prelude runs beside page code).
+    if !http::is_token(&method) || crate::net::policy::forbidden_method(&method) {
+        return Err(JsNativeError::typ().with_message("Failed to fetch: invalid method").into());
+    }
     let url = arg_str(args, 2, ctx)?;
     let mut headers = Vec::new();
     if let Some(list) = args.get_or_undefined(3).as_object() {
@@ -897,6 +903,10 @@ fn fetch(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
                 let pair = JsArray::from_object(pair)?;
                 let k = pair.get(0, ctx)?.to_string(ctx)?.to_std_string_lossy();
                 let v = pair.get(1, ctx)?.to_string(ctx)?.to_std_string_lossy();
+                let v = v.trim_matches([' ', '\t', '\r', '\n']).to_string();
+                if !http::is_token(&k) || !http::valid_header_value(&v) {
+                    return Err(JsNativeError::typ().with_message("Failed to fetch: invalid header").into());
+                }
                 headers.push((k, v));
             }
         }
@@ -924,7 +934,7 @@ fn fetch(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> 
     let req = FetchRequest {
         url: target,
         method,
-        headers: headers.into_iter().filter(|(k, _)| !crate::net::policy::forbidden_request_header(k)).collect(),
+        headers: headers.into_iter().filter(|(k, v)| !crate::net::policy::forbidden_request_header(k, v)).collect(),
         body,
         initiator: Some(base),
         mode: Mode::Cors,

@@ -23,6 +23,11 @@ Engine changes the web panel shares:
   twice, so a handler that sent a request sent it twice.
 - A link clicked while another page is still loading opens, as in other browsers. It was dropped
   when the earlier page arrived in the same moment.
+- `fetch()` and `XMLHttpRequest` reject a method that is not a valid HTTP token or is CONNECT,
+  TRACE or TRACK, and a header whose name is not a token or whose value holds NUL, CR or LF.
+  Before, a page could put line breaks into the method and add headers or a second request of its
+  own, and names such as `Transfer-Encoding ` with a trailing space or `Host` with a tab got past
+  the forbidden header list. A method override header that names a forbidden method is dropped.
 
 The native program on Linux and macOS:
 

@@ -114,8 +114,14 @@ pub fn preflight_allows(headers: &[(String, String)], method: &str, request_head
     Ok(())
 }
 
-/// Headers page scripts may not set (the Fetch standard's forbidden request headers).
-pub fn forbidden_request_header(name: &str) -> bool {
+/// Methods page scripts may not use (the Fetch standard's forbidden methods), in any case.
+pub fn forbidden_method(method: &str) -> bool {
+    ["CONNECT", "TRACE", "TRACK"].iter().any(|m| m.eq_ignore_ascii_case(method))
+}
+
+/// Headers page scripts may not set (the Fetch standard's forbidden request headers), which
+/// includes a method override that names a forbidden method.
+pub fn forbidden_request_header(name: &str, value: &str) -> bool {
     let n = name.to_ascii_lowercase();
     matches!(
         n.as_str(),
@@ -124,6 +130,8 @@ pub fn forbidden_request_header(name: &str) -> bool {
             | "origin" | "referer" | "set-cookie" | "te" | "trailer" | "transfer-encoding" | "upgrade" | "via"
     ) || n.starts_with("proxy-")
         || n.starts_with("sec-")
+        || (matches!(n.as_str(), "x-http-method" | "x-http-method-override" | "x-method-override")
+            && value.split(',').any(|m| forbidden_method(m.trim_matches([' ', '\t']))))
 }
 
 /// Response headers a script may read on a CORS response (plus any exposed by the server).
@@ -240,7 +248,9 @@ mod tests {
         assert!(preflight_allows(&pre, "PUT", &h(&[("Content-Type", "application/json")]), true).is_ok());
         assert!(preflight_allows(&pre, "PATCH", &[], true).is_err());
         assert!(preflight_allows(&pre, "PUT", &h(&[("X-Token", "1")]), true).is_err());
-        assert!(forbidden_request_header("Cookie") && forbidden_request_header("sec-fetch-site") && !forbidden_request_header("X-Requested-With"));
+        assert!(forbidden_request_header("Cookie", "") && forbidden_request_header("sec-fetch-site", "") && !forbidden_request_header("X-Requested-With", ""));
+        assert!(forbidden_request_header("X-HTTP-Method-Override", "PUT, trace") && !forbidden_request_header("X-HTTP-Method-Override", "PUT"));
+        assert!(forbidden_method("connect") && forbidden_method("Track") && !forbidden_method("PATCH"));
         let exposed = exposed_headers(&h(&[("Content-Type", "a"), ("X-Secret", "b"), ("Set-Cookie", "c")]), true);
         assert_eq!(exposed, h(&[("Content-Type", "a")]));
     }

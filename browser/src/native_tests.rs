@@ -385,3 +385,61 @@ fn a_form_a_page_queued_does_not_post_as_the_next_pages_site() {
         assert_eq!(engine.dropped_navigations, 1, "the form was queued and then dropped");
     });
 }
+
+#[test]
+fn page_script_cannot_break_the_request_head() {
+    // Each try would add a header of its own, smuggle a second request line, or send a header
+    // name or byte that servers and proxies split differently. A method override may not name a
+    // method pages cannot use. Line breaks in the address are dropped by the URL parser. The last
+    // request shows the page still reaches the server.
+    static PAGES: Pages = &[(
+        "/",
+        "text/html",
+        "<!doctype html><title>wait</title><script>(async () => { \
+         const nl = String.fromCharCode(13, 10), nul = String.fromCharCode(0), out = []; \
+         const xhr = (method) => new Promise((ok, fail) => { const q = new XMLHttpRequest(); q.open(method, '/x'); q.onload = ok; q.onerror = fail; q.send(); }); \
+         const tries = [ \
+           () => fetch('/m', { method: 'GET /s HTTP/1.1' + nl + 'X-Injected: method' + nl + 'X-Pad:' }), \
+           () => xhr('GET /s HTTP/1.1' + nl + 'X-Injected: xhr' + nl + 'X-Pad:'), \
+           () => fetch('/n', { headers: [['X-Injected: name' + nl + 'X-Pad', 'v']] }), \
+           () => fetch('/s', { headers: { 'Transfer-Encoding ': 'chunked' } }), \
+           () => fetch('/h', { headers: [['Host' + String.fromCharCode(9), 'evil.test']] }), \
+           () => fetch('/z', { headers: { 'X-Zero': 'a' + nul + 'b' } }), \
+           () => fetch('/c', { method: 'CONNECT' }), \
+           () => fetch('/t', { method: 'trace' }), \
+           () => fetch('/o', { method: 'POST', headers: { 'X-HTTP-Method-Override': 'TRACE' } }), \
+           () => fetch('/u' + nl + 'X-Url: 1'), \
+         ]; \
+         for (const t of tries) { try { await t(); out.push('sent'); } catch (e) { out.push(e.name); } } \
+         await fetch('/done'); document.title = JSON.stringify(out) })()</script>",
+    )];
+    let server = serve(true, PAGES);
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&format!("https://localhost:{}/", server.port));
+        settle(&mut engine, &notify, |e| e.snapshot(100)["title"].as_str().is_some_and(|t| t.starts_with('['))).await;
+        let title = engine.snapshot(100)["title"].as_str().unwrap_or("").to_string();
+        let heads = server.heads.lock().unwrap();
+        for head in heads.iter() {
+            let lower = head.to_ascii_lowercase();
+            assert!(!["x-injected", "transfer-encoding", "evil.test", "method-override", "\0"].iter().any(|bad| lower.contains(bad)), "{head:?}");
+            assert!(!head.starts_with("CONNECT") && !head.starts_with("TRACE"), "{head:?}");
+        }
+        for line in ["POST /o HTTP/1.1\r\n", "GET /uX-Url:%201 HTTP/1.1\r\n", "GET /done HTTP/1.1\r\n"] {
+            assert!(heads.iter().any(|h| h.starts_with(line)), "{line:?} {heads:?}");
+        }
+        assert_eq!(title, r#"["TypeError","TypeError","TypeError","TypeError","TypeError","TypeError","TypeError","TypeError","sent","sent"]"#);
+    });
+}
+
+#[test]
+fn the_client_refuses_a_method_that_would_break_the_request_line() {
+    let server = serve(true, &[("/", "text/html", "ok")]);
+    let client = client(Policy::allow_private_for_tests());
+    let url = Url::parse(&format!("https://localhost:{}/", server.port)).unwrap();
+    let req = FetchRequest { method: "GET /s HTTP/1.1\r\nX-Injected: 1\r\nX-Pad:".into(), ..FetchRequest::get(url, None, Mode::Navigate, "document") };
+    let result = run(client.fetch(req));
+    assert!(result.is_err(), "{:?}", server.heads.lock().unwrap());
+    assert_eq!(server.connections.load(Ordering::SeqCst), 0);
+}

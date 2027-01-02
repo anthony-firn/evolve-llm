@@ -28,8 +28,26 @@ impl ResponseHead {
     }
 }
 
-/// Serialize a request. `target` is the origin-form path and query.
-pub fn build_request(method: &str, target: &str, host: &str, headers: &[(String, String)], body: &[u8]) -> Vec<u8> {
+/// An HTTP token (RFC 9110 section 5.6.2): what a method or a header name must be.
+pub fn is_token(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// A header value that cannot end the header line or the head early.
+pub fn valid_header_value(value: &str) -> bool {
+    !value.contains(['\0', '\r', '\n'])
+}
+
+/// Serialize a request. `target` is the origin-form path and query. A method that is not a token,
+/// or a target or host with anything but visible ASCII, could change the request line or add
+/// lines of its own, so it is refused. Headers that could do the same are left out.
+pub fn build_request(method: &str, target: &str, host: &str, headers: &[(String, String)], body: &[u8]) -> Result<Vec<u8>, String> {
+    if !is_token(method) {
+        return Err("Invalid request method".into());
+    }
+    if [target, host].iter().any(|s| !s.bytes().all(|b| b.is_ascii_graphic())) {
+        return Err("Invalid request address".into());
+    }
     let mut out = Vec::with_capacity(512 + body.len());
     out.extend_from_slice(method.as_bytes());
     out.push(b' ');
@@ -39,7 +57,7 @@ pub fn build_request(method: &str, target: &str, host: &str, headers: &[(String,
     out.extend_from_slice(b"\r\n");
     let mut has_length = false;
     for (name, value) in headers {
-        if name.eq_ignore_ascii_case("host") || name.contains(['\r', '\n', ':']) || value.contains(['\r', '\n']) {
+        if name.eq_ignore_ascii_case("host") || !is_token(name) || !valid_header_value(value) {
             continue;
         }
         if name.eq_ignore_ascii_case("content-length") {
@@ -56,7 +74,7 @@ pub fn build_request(method: &str, target: &str, host: &str, headers: &[(String,
     }
     out.extend_from_slice(b"\r\n");
     out.extend_from_slice(body);
-    out
+    Ok(out)
 }
 
 /// Parse a response head from the start of `buf`. Returns the head and its length, or `None`
@@ -306,13 +324,33 @@ mod tests {
             "example.com",
             &[("Content-Type".into(), "application/x-www-form-urlencoded".into()), ("Bad\r\nX".into(), "y".into()), ("X-Ok".into(), "a\r\nb".into())],
             b"a=1",
-        );
+        )
+        .unwrap();
         let text = String::from_utf8(req).unwrap();
         assert!(text.starts_with("POST /login?x=1 HTTP/1.1\r\nHost: example.com\r\n"));
         assert!(text.contains("Content-Length: 3\r\n"));
         assert!(!text.contains("Bad"));
         assert!(!text.contains("X-Ok"));
         assert!(text.ends_with("\r\n\r\na=1"));
+    }
+
+    #[test]
+    fn drops_header_names_that_are_not_tokens_and_values_with_nul() {
+        let headers = [("Transfer-Encoding ", "chunked"), ("Host\t", "evil.test"), ("", "x"), ("X A", "1"), ("X-Zero", "a\0b"), ("X-Ok", "fine")];
+        let headers: Vec<(String, String)> = headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let text = String::from_utf8(build_request("GET", "/", "example.com", &headers, b"").unwrap()).unwrap();
+        assert_eq!(text, "GET / HTTP/1.1\r\nHost: example.com\r\nX-Ok: fine\r\n\r\n");
+    }
+
+    #[test]
+    fn refuses_a_request_line_with_line_breaks_or_spaces() {
+        for method in ["GET / HTTP/1.1\r\nX-Injected: 1\r\nX:", "GET\n", "G ET", "GÉT", ""] {
+            assert!(build_request(method, "/", "example.com", &[], b"").is_err(), "{method:?}");
+        }
+        assert!(build_request("GET", "/a b", "example.com", &[], b"").is_err());
+        assert!(build_request("GET", "/", "example.com\r\nX-Injected: 1", &[], b"").is_err());
+        assert!(build_request("M-SEARCH", "/", "example.com", &[], b"").is_ok());
+        assert!(is_token("PROPFIND") && !is_token("GET\0") && !is_token("a:b"));
     }
 
     #[test]

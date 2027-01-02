@@ -1550,10 +1550,11 @@
       if (signal && signal.aborted) return reject(signal.reason || new DOMException('The operation was aborted.', 'AbortError'));
       if (req.url.startsWith('blob:')) { const b = blobUrls.get(req.url); return b ? resolve(new Response(b._bytes, { status: 200, _raw: true, headers: { 'content-type': b.type } })) : reject(new TypeError('Failed to fetch')); }
       const id = fetchSeq++;
-      fetches.set(id, { resolve, reject, kind: 'fetch' });
-      if (signal) signal.addEventListener('abort', () => { if (fetches.delete(id)) reject(signal.reason || new DOMException('The operation was aborted.', 'AbortError')); });
+      // The host refuses a method or header that is not valid HTTP by throwing: nothing is left waiting.
       const headers = []; req.headers.forEach((v, k) => headers.push([k, v]));
       H.fetch(id, req.method, req.url, headers, req._b, req.credentials, req.redirect);
+      fetches.set(id, { resolve, reject, kind: 'fetch' });
+      if (signal) signal.addEventListener('abort', () => { if (fetches.delete(id)) reject(signal.reason || new DOMException('The operation was aborted.', 'AbortError')); });
     });
   }
   function hostFetchDone(id, error, status, statusText, url, headers, body, redirected) {
@@ -1590,11 +1591,12 @@
       const headers = new Headers(this._headers);
       const b = this._method === 'GET' || this._method === 'HEAD' ? null : bodyToHost(body, headers);
       if (!headers.has('accept')) headers.set('accept', '*/*');
+      // The host throws for a method or header that is not valid HTTP, before anything is queued.
+      const list = []; headers.forEach((v, k) => list.push([k, v]));
+      H.fetch(id, this._method, this._url, list, b, this.withCredentials ? 'include' : 'same-origin', 'follow');
       fetches.set(id, { kind: 'xhr', done: (error, status, statusText, url, hdrs, bytes) => this._done(error, status, statusText, url, hdrs, bytes) });
       if (this.timeout > 0) this._timer = setTimeout(() => { if (fetches.delete(id)) { this._set(4); this._fire('timeout'); this._fire('loadend'); } }, this.timeout);
       this._fire('loadstart');
-      const list = []; headers.forEach((v, k) => list.push([k, v]));
-      H.fetch(id, this._method, this._url, list, b, this.withCredentials ? 'include' : 'same-origin', 'follow');
     }
     _done(error, status, statusText, url, headers, bytes) {
       clearTimeout(this._timer);
