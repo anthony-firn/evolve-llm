@@ -983,6 +983,17 @@ mod tests {
     }
 
     #[test]
+    fn a_host_with_a_trailing_dot_is_the_same_site() {
+        let client = Client::direct(Policy::public(), None);
+        for host in ["https://s00.com/", "https://s00.com./"] {
+            for i in 0..MAX_SITE_COOKIES {
+                client.store_cookies(&url(host), &set_cookie(&[&format!("k{i}=1")]));
+            }
+        }
+        assert_eq!(count(&client), MAX_SITE_COOKIES);
+    }
+
+    #[test]
     fn at_the_global_cap_the_least_recently_used_cookies_go() {
         let client = Client::direct(Policy::public(), None);
         let site = |i: usize| url(&format!("https://s{i}.test/"));

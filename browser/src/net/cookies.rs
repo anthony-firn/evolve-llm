@@ -262,9 +262,11 @@ impl Entry {
 }
 
 /// The registrable domain of a cookie's domain. An IP address, or a name the public suffix list
-/// has no registrable domain for (a public suffix itself, `localhost`), is a site of its own.
+/// has no registrable domain for (a public suffix itself, `localhost`), is a site of its own. A
+/// name with a trailing dot is the same site as the name without it.
 fn site(domain: &str) -> String {
     use publicsuffix::Psl;
+    let domain = domain.strip_suffix('.').unwrap_or(domain);
     if ip_address(domain) {
         return domain.to_string();
     }
