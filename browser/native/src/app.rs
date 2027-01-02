@@ -37,6 +37,9 @@ struct App {
     settled: bool,
     screenshot: Option<PathBuf>,
     verbose: bool,
+    /// The page's title, and what the title adds when pages are not fully sandboxed.
+    title: String,
+    sandbox_note: Option<String>,
 }
 
 /// Open the window and run until it closes. `screenshot`: save the window's pixels once the page
@@ -47,7 +50,7 @@ pub fn run(opts: Options, screenshot: Option<PathBuf>) -> Result<(), String> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let ui = Ui { proxy: event_loop.create_proxy(), frame: frame.clone() };
     let (size, verbose, has_url) = ((opts.width, opts.height), opts.verbose, opts.url.is_some());
-    let engine = session::spawn(opts, rx, Some(ui));
+    let engine = crate::spawn_engine(opts, rx, Some(ui));
     let mut chrome = Chrome::new(session::fonts(&["LiberationSans-Regular", "DejaVuSans"]), chrome::system_dark());
     if !has_url {
         chrome.focus();
@@ -69,6 +72,8 @@ pub fn run(opts: Options, screenshot: Option<PathBuf>) -> Result<(), String> {
         settled: false,
         screenshot,
         verbose,
+        title: String::new(),
+        sandbox_note: None,
     };
     let result = event_loop.run_app(&mut app).map_err(|e| e.to_string());
     drop(app);
@@ -82,7 +87,7 @@ impl ApplicationHandler<UiEvent> for App {
             return;
         }
         let height = self.size.1 as f64 + chrome::HEIGHT;
-        let attrs = Window::default_attributes().with_title("Evolve").with_inner_size(LogicalSize::new(self.size.0 as f64, height));
+        let attrs = Window::default_attributes().with_title(self.window_title()).with_inner_size(LogicalSize::new(self.size.0 as f64, height));
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {
@@ -99,8 +104,16 @@ impl ApplicationHandler<UiEvent> for App {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: UiEvent) {
+        if let UiEvent::Sandbox(note) = event {
+            self.sandbox_note = note;
+            if let Some(window) = &self.window {
+                window.set_title(&self.window_title());
+            }
+            return;
+        }
         let Some(window) = self.window.clone() else { return };
         match event {
+            UiEvent::Sandbox(_) => {}
             UiEvent::Frame => window.request_redraw(),
             UiEvent::Settled => {
                 self.settled = true;
@@ -157,6 +170,15 @@ impl App {
         let _ = self.tx.send(cmd);
     }
 
+    /// The page title, or "Evolve", with a note when pages are not fully sandboxed.
+    fn window_title(&self) -> String {
+        let title = if self.title.is_empty() { "Evolve" } else { &self.title };
+        match &self.sandbox_note {
+            Some(note) => format!("{title} ({note})"),
+            None => title.to_string(),
+        }
+    }
+
     fn scale(&self) -> f64 {
         self.window.as_ref().map(|w| w.scale_factor()).unwrap_or(1.0)
     }
@@ -193,7 +215,10 @@ impl App {
     fn engine_event(&mut self, window: &Window, event: evolve_browser::host::OutEvent) {
         use evolve_browser::host::OutEvent;
         match session::for_terminal(event) {
-            OutEvent::Title { title } => window.set_title(if title.is_empty() { "Evolve" } else { &title }),
+            OutEvent::Title { title } => {
+                self.title = title;
+                window.set_title(&self.window_title());
+            }
             OutEvent::Url { url, .. } => {
                 self.chrome.set_url(&url);
                 window.request_redraw();

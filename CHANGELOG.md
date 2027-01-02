@@ -5,8 +5,15 @@
 ### Browser: a native Linux window (stage 1)
 
 `browser/native` runs the engine in its own Wayland window with an address strip, a direct
-route to public addresses only and HTTPS-only. It has no sandbox yet and is not for passwords or
-sign-ins. See [docs/browser.md](docs/browser.md#native-window-linux-stage-1).
+route to public addresses only and HTTPS-only. It is not for passwords or sign-ins. See
+[docs/browser.md](docs/browser.md#native-window-linux-stage-1).
+
+On Linux pages run in a separate renderer process that locks itself down first (descriptor
+limits, no_new_privs, Landlock and seccomp) and reaches the network, cookies and screen only
+through the window process, which checks every message. A renderer that misbehaves or crashes is
+replaced without taking the window down. If the sandbox cannot be applied no page loads. On
+macOS pages still run unsandboxed, and the program says so. See
+[the renderer sandbox](docs/browser.md#renderer-sandbox-linux) for what it does not stop yet.
 
 Engine changes the web panel shares:
 

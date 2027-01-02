@@ -267,10 +267,56 @@ Only the person drives it: there is no Pi in this window, and `--dump-text` only
 identifies itself as the panel does ([above](#how-the-engine-identifies-itself)),
 `navigator.webdriver` included.
 
-**It is not yet for passwords or sign-ins.** It has no sandbox and no process isolation: pages run
-in this program with your user's rights, cookies stay in memory as plain values, and there is no
-mixed-content blocking beyond HTTPS-only, no HSTS, no certificate revocation and no post-quantum
-key exchange. Use it for reading.
+**It is not yet for passwords or sign-ins.** Cookies stay in memory as plain values, a page that
+takes over its renderer can still ask for other sites with their cookies (see below), and there is
+no mixed-content blocking beyond HTTPS-only, no HSTS, no certificate revocation and no
+post-quantum key exchange. On macOS pages run in this program with your user's rights. Use it for
+reading.
+
+### Renderer sandbox (Linux)
+
+On Linux the window's pages run in a separate renderer process, started from the same program,
+that locks itself down before it reads anything from the web. The window process (the broker)
+keeps the network, TLS, the cookie jar and the screen. The renderer asks it for every request,
+cookie and address over one Unix socket, and sends back frames and events. Before the first page
+the renderer
+
+- closes every descriptor it inherited past standard error and may open no new ones
+  (`RLIMIT_NOFILE` 3), write no files and leave no core dump
+- sets no_new_privs, is not dumpable (other programs of your user cannot read its memory or
+  environment) and is killed when the broker goes
+- applies a Landlock ruleset that handles every right the kernel knows and grants none, so it
+  cannot open, create or run files, bind or connect TCP and UDP ports or reach abstract Unix
+  sockets outside its own domain
+- installs a seccomp filter on all its threads that lets through 33 system calls on x86_64, some
+  only with checked arguments (memory without execute rights, time, randomness, signals to
+  itself, reading and writing its socket).
+  Opening or looking up files fails with EACCES. Any other call ends the process, which covers
+  sockets, starting programs or threads, ptrace and other processes, io_uring, terminal ioctls
+  and executable memory.
+
+The broker checks the size of every message before it allocates, decodes it strictly and
+refuses requests for schemes other than http, https, data and about, methods and header names
+that are not HTTP tokens and header values with line breaks. It decides by itself whether a
+navigation is the one the person typed (the HTTPS-only exception) and whether the person acted in
+the last second. A frame must have a size the broker asked for. Text from the renderer loses its
+control characters before it reaches the terminal or the window title. A renderer that sends what
+no honest one would, crashes, goes over 64 open requests or is stopped by the sandbox is ended and
+replaced by a new one with the stopped page. The window keeps running.
+
+The first line on stderr says what happened, for example `sandbox on, renderer 1 (pid 4242)
+locked down with no_new_privs, seccomp and Landlock ABI 10`. When seccomp, no_new_privs or the
+descriptor limits cannot be applied, no page is loaded and the window title says the sandbox
+failed. Without Landlock (an older kernel, or Landlock turned off) pages load with the other
+layers and the line and title say partly sandboxed. `--no-sandbox` turns it off for development,
+and the line and title say so. On macOS the line and title say pages are not sandboxed.
+
+What it does not stop yet. A page that takes over its renderer can ask the broker for any public
+address with that site's cookies, name any page as the one that started a request, read the
+cookies scripts may read for any site and report a false address or title. It can use as much CPU
+and memory as the program may. System fonts are out of its reach, so SVG text that needs them is
+not drawn. `browser/native/tests/sandbox.rs` tests each protection above against the real
+program, each layer on its own, with a control run without the sandbox.
 
 The network route is direct: TCP from this computer, the engine's rustls TLS (ring provider,
 Mozilla roots) and HTTP/1.1. Every connection resolves the host again and connects only to an

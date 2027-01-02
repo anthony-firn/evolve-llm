@@ -1,42 +1,29 @@
-//! The engine thread: one engine, the direct network client and a single-threaded tokio runtime.
-//! The window (or the headless driver) sends `Cmd`s; the thread answers with frames and events.
+//! One engine's loop: apply the window's commands, tick the engine, report frames and events,
+//! notice when the page settles. On Linux it runs in a renderer process behind the broker
+//! (`renderer.rs`, `broker.rs`); elsewhere on an engine thread in this process with the direct
+//! network client and a single-threaded tokio runtime.
 
+pub use crate::ipc::Cmd;
+use crate::ipc::{HeadlessRun, ScrollStats};
 use evolve_browser::clock;
 use evolve_browser::engine::Engine;
 use evolve_browser::host::{self, OutEvent};
 use evolve_browser::native;
-use evolve_browser::net::client::Client;
-use evolve_browser::net::direct::Policy;
-use std::future::{poll_fn, Future};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::pin::pin;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::task::Poll;
-use tokio::sync::mpsc::UnboundedReceiver;
 use winit::event_loop::EventLoopProxy;
 
 /// How long the page must stay quiet (not loading, no requests in flight) to count as settled.
 const QUIET_MS: f64 = 1500.0;
 
-pub enum Cmd {
-    Navigate(String),
-    Back,
-    Forward,
-    Reload,
-    Resize { width: u32, height: u32, dpr: f32 },
-    Pointer { kind: &'static str, x: f32, y: f32, button: i32, buttons: u32, mods: u32 },
-    Wheel { x: f32, y: f32, dx: f64, dy: f64, mode: u32, mods: u32 },
-    Key { kind: &'static str, key: String, code: String, mods: u32, repeat: bool },
-    Text(String),
-    Preedit(String),
-}
-
 pub enum UiEvent {
     Frame,
     Engine(OutEvent),
     Settled,
+    /// How far pages are kept from the computer, for the window title: None when fully
+    /// sandboxed, else a short note such as "not sandboxed".
+    Sandbox(Option<String>),
 }
 
 /// The latest page frame as 0RGB pixels, softbuffer's format.
@@ -55,6 +42,12 @@ pub struct Headless {
     pub hold: bool,
 }
 
+impl Headless {
+    pub fn run(&self) -> HeadlessRun {
+        HeadlessRun { screenshot: self.screenshot.is_some(), scroll: self.scroll, dump_text: self.dump_text, hold: self.hold }
+    }
+}
+
 pub struct Options {
     pub url: Option<String>,
     pub javascript: bool,
@@ -64,6 +57,10 @@ pub struct Options {
     pub timeout_ms: f64,
     pub verbose: bool,
     pub headless: Option<Headless>,
+    /// Linux: lock the renderer process down (false only with --no-sandbox, for development)
+    pub sandbox: bool,
+    /// Debug builds: an action the first renderer runs after lock-down (tests of the broker)
+    pub probe: Option<String>,
 }
 
 /// The window's end of the engine thread.
@@ -93,135 +90,134 @@ pub fn fonts(prefixes: &[&str]) -> parley::FontContext {
     evolve_browser::fonts::font_context(&files)
 }
 
-/// Start the engine thread. Heavy pages recurse deeply in layout and scripts, so it gets a large
-/// stack (reserved address space, only touched pages use memory).
-pub fn spawn(opts: Options, rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) -> std::thread::JoinHandle<()> {
-    std::thread::Builder::new().name("engine".into()).stack_size(256 << 20).spawn(move || run(opts, rx, ui)).expect("engine thread")
+/// Start the engine thread in this process (no sandbox). Heavy pages recurse deeply in layout and
+/// scripts, so it gets a large stack (reserved address space, only touched pages use memory).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub fn spawn(opts: Options, rx: tokio::sync::mpsc::UnboundedReceiver<Cmd>, ui: Option<Ui>) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new().name("engine".into()).stack_size(ENGINE_STACK).spawn(move || in_process::run(opts, rx, ui)).expect("engine thread")
 }
 
-fn run(opts: Options, rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
-    let local = tokio::task::LocalSet::new();
-    local.block_on(&runtime, drive(opts, rx, ui));
+pub const ENGINE_STACK: usize = 256 << 20;
+
+/// The same page the engine is given, the same way, wherever it runs.
+pub fn start_engine(engine: &mut Engine, javascript: bool, width: u32, height: u32, dpr: f32) {
+    engine.javascript = javascript;
+    engine.resize(width, height, dpr);
 }
 
-async fn drive(opts: Options, mut rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) {
-    let client = Rc::new(Client::direct(Policy::public(), None));
-    let notify = Rc::new(tokio::sync::Notify::new());
-    let n = notify.clone();
-    native::install(client.clone(), move || n.notify_one());
-    let mut engine = Engine::new(fonts(&[]), None);
-    engine.javascript = opts.javascript;
-    engine.resize(opts.width, opts.height, opts.dpr);
-    if let Some(url) = &opts.url {
-        engine.navigate_typed(url);
+/// One engine's loop state, shared by the in-process engine thread and the renderer process.
+pub struct Driver {
+    timeout_ms: f64,
+    start: f64,
+    loading: bool,
+    quiet_since: Option<f64>,
+    settled: bool,
+    paints: Vec<f64>,
+    cmds: Vec<Cmd>,
+    panics: Panics,
+}
+
+/// What one turn of the loop produced.
+pub struct Step {
+    pub events: Vec<OutEvent>,
+    /// The engine painted a new frame (`engine.last_frame()`).
+    pub frame: bool,
+    /// The engine stopped and even the fixed page could not be shown: show nothing rather than
+    /// the old page's frame.
+    pub blank: bool,
+    /// Set once, on the turn the page first counts as settled.
+    pub settled: Option<Settled>,
+    /// How long to wait for a command before the next turn, in milliseconds.
+    pub wait_ms: f64,
+}
+
+pub struct Settled {
+    pub secs: f64,
+    pub timed_out: bool,
+    pub paints: u32,
+    pub median_ms: f64,
+}
+
+impl Driver {
+    /// `loading`: a first address was given, so the page is not quiet until it loads.
+    pub fn new(timeout_ms: f64, loading: bool) -> Self {
+        Driver { timeout_ms, start: clock::now(), loading, quiet_since: None, settled: false, paints: vec![], cmds: vec![], panics: Panics::default() }
     }
-    let start = clock::now();
-    let mut loading = opts.url.is_some();
-    let mut quiet_since: Option<f64> = None;
-    let mut settled = false;
-    let mut paints: Vec<f64> = vec![];
-    let mut cmds: Vec<Cmd> = vec![];
-    let mut panics = Panics::default();
-    loop {
-        while let Ok(cmd) = rx.try_recv() {
-            cmds.push(cmd);
-        }
+
+    pub fn push(&mut self, cmd: Cmd) {
+        self.cmds.push(cmd);
+    }
+
+    pub fn step(&mut self, engine: &mut Engine) -> Step {
         let now = clock::now();
-        let batch = coalesce(std::mem::take(&mut cmds));
-        panics.commands(&batch);
+        let batch = coalesce(std::mem::take(&mut self.cmds));
+        self.panics.commands(&batch);
         // A panic inside the engine (a Boa or Blitz bug on some page) must not take the window
-        // with it: drop that page and say so. A stack overflow still ends the program.
-        let next = match catch_unwind(AssertUnwindSafe(|| {
+        // with it: drop that page and say so. A stack overflow still ends the engine's process.
+        let (next, blank) = match catch_unwind(AssertUnwindSafe(|| {
             for cmd in batch {
-                apply(&mut engine, cmd);
+                apply(engine, cmd);
             }
             engine.tick(now)
         })) {
-            Ok(next) => next,
-            Err(_) => {
-                // Even the fixed page stopped: show nothing rather than the old page's frame.
-                if !recover(&mut engine, panics.stopped()) {
-                    if let Some(ui) = &ui {
-                        let mut f = ui.frame.lock().unwrap();
-                        f.pixels.fill(0xffffff);
-                        drop(f);
-                        let _ = ui.proxy.send_event(UiEvent::Frame);
-                    }
-                }
-                0.0
-            }
+            Ok(next) => (next, false),
+            Err(_) => (0.0, !recover(engine, self.panics.stopped())),
         };
-        for event in host::OUT.with(|o| o.borrow_mut().drain(..).collect::<Vec<_>>()) {
-            if let OutEvent::Loading { loading: l, url } = &event {
-                loading = *l;
-                if !l {
-                    panics.loaded(url);
+        let events = host::OUT.with(|o| o.borrow_mut().drain(..).collect::<Vec<_>>());
+        for event in &events {
+            if let OutEvent::Loading { loading, url } = event {
+                self.loading = *loading;
+                if !loading {
+                    self.panics.loaded(url);
                 }
             }
-            match &ui {
-                Some(ui) => {
-                    let _ = ui.proxy.send_event(UiEvent::Engine(event));
-                }
-                None => report(event, opts.verbose),
-            }
         }
-        client.cookies_changed.set(false);
-        if engine.take_frame().is_some() {
-            paints.push(engine.last_paint_ms);
-            let (w, h) = engine.frame_size();
-            eprintln!("frame {w}x{h} paint {:.1} ms", engine.last_paint_ms);
-            if let Some(ui) = &ui {
-                copy_frame(&engine, &ui.frame);
-                let _ = ui.proxy.send_event(UiEvent::Frame);
-            }
+        let frame = engine.take_frame().is_some();
+        if frame {
+            self.paints.push(engine.last_paint_ms);
         }
-        let quiet = !loading && !native::busy();
+        let quiet = !self.loading && !native::busy();
         if !quiet {
-            quiet_since = None;
-        } else if quiet_since.is_none() {
-            quiet_since = Some(now);
+            self.quiet_since = None;
+        } else if self.quiet_since.is_none() {
+            self.quiet_since = Some(now);
         }
-        let timed_out = now - start >= opts.timeout_ms;
-        if !settled && (quiet_since.is_some_and(|q| now - q >= QUIET_MS) || timed_out) {
-            settled = true;
-            let requests = client.log.borrow().len();
-            eprintln!("settled {:.1} s{} requests {requests} paints {} median paint {:.1} ms", (now - start) / 1000.0, if timed_out { " (timeout)" } else { "" }, paints.len(), median(&mut paints.clone()));
-            if let Some(ui) = &ui {
-                let _ = ui.proxy.send_event(UiEvent::Settled);
-            }
-            if let Some(headless) = &opts.headless {
-                finish(&mut engine, headless);
-                if !headless.hold {
-                    return;
-                }
-            }
+        let timed_out = now - self.start >= self.timeout_ms;
+        let mut settled = None;
+        if !self.settled && (self.quiet_since.is_some_and(|q| now - q >= QUIET_MS) || timed_out) {
+            self.settled = true;
+            settled = Some(Settled { secs: (now - self.start) / 1000.0, timed_out, paints: self.paints.len() as u32, median_ms: median(&mut self.paints.clone()) });
         }
         let mut wait = if next < 0.0 { 60_000.0 } else { next };
-        if !settled {
-            wait = wait.min(quiet_since.map(|q| QUIET_MS - (now - q)).unwrap_or(250.0));
+        if !self.settled {
+            wait = wait.min(self.quiet_since.map(|q| QUIET_MS - (now - q)).unwrap_or(250.0));
         }
         // Like other browsers, timers that are always due still leave the thread a breather.
-        let wait = wait.max(1.0);
-        match wait_for(&mut rx, &notify, wait).await {
-            Ok(Some(cmd)) => cmds.push(cmd),
-            Ok(None) => {}
-            Err(()) => return,
-        }
+        Step { events, frame, blank, settled, wait_ms: wait.max(1.0) }
     }
+}
+
+pub fn frame_line(engine: &Engine) -> String {
+    let (w, h) = engine.frame_size();
+    format!("frame {w}x{h} paint {:.1} ms", engine.last_paint_ms)
+}
+
+pub fn settled_line(s: &Settled, requests: usize) -> String {
+    format!("settled {:.1} s{} requests {requests} paints {} median paint {:.1} ms", s.secs, if s.timed_out { " (timeout)" } else { "" }, s.paints, s.median_ms)
 }
 
 /// Counts the engine's panics. Only the person earns another "Try again": a page that loads after
 /// they clicked, typed or used the strip starts the count again, so a page that comes back and
-/// stops the engine on its own gets the fixed page.
+/// stops the engine on its own gets the fixed page. The broker counts renderers that ended the
+/// same way.
 #[derive(Default)]
-struct Panics {
+pub struct Panics {
     count: u32,
     acted: bool,
 }
 
 impl Panics {
-    fn commands(&mut self, batch: &[Cmd]) {
+    pub fn commands(&mut self, batch: &[Cmd]) {
         for cmd in batch {
             match cmd {
                 Cmd::Navigate(_) => (self.count, self.acted) = (0, true),
@@ -231,13 +227,13 @@ impl Panics {
         }
     }
 
-    fn loaded(&mut self, url: &str) {
+    pub fn loaded(&mut self, url: &str) {
         if self.acted && !url.is_empty() && !url.starts_with("data:") {
             self.count = 0;
         }
     }
 
-    fn stopped(&mut self) -> u32 {
+    pub fn stopped(&mut self) -> u32 {
         self.acted = false;
         self.count += 1;
         self.count
@@ -264,7 +260,7 @@ fn recover(engine: &mut Engine, panics: u32) -> bool {
 /// Where to go after a panic: the first one offers to try the page again. A panic on a page this
 /// shell made, or another one before a page loads, gets a fixed page with nothing taken from the
 /// page. If that page itself stops the engine there is nowhere left to go.
-fn after_panic(url: &str, panics: u32) -> Option<String> {
+pub fn after_panic(url: &str, panics: u32) -> Option<String> {
     if panics == 1 && !url.starts_with("data:") {
         Some(stopped_page(Some(url)))
     } else if !url.contains(STOPPED_AGAIN) {
@@ -285,25 +281,6 @@ fn stopped_page(retry: Option<&str>) -> String {
     let mut out = String::from("data:text/html,");
     out.extend(html.bytes().map(|b| if b.is_ascii_alphanumeric() || b"<>/=!.,:;-".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }));
     out
-}
-
-/// Sleep until a command arrives (returned), the engine wakes or `ms` pass. Err when the
-/// window has gone.
-async fn wait_for(rx: &mut UnboundedReceiver<Cmd>, notify: &tokio::sync::Notify, ms: f64) -> Result<Option<Cmd>, ()> {
-    let mut woken = pin!(notify.notified());
-    let mut timer = pin!(tokio::time::sleep(std::time::Duration::from_micros((ms * 1000.0) as u64)));
-    poll_fn(|cx| {
-        match rx.poll_recv(cx) {
-            Poll::Ready(Some(cmd)) => return Poll::Ready(Ok(Some(cmd))),
-            Poll::Ready(None) => return Poll::Ready(Err(())),
-            Poll::Pending => {}
-        }
-        if woken.as_mut().poll(cx).is_ready() || timer.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Ok(None));
-        }
-        Poll::Pending
-    })
-    .await
 }
 
 /// Drop pointer moves that a later move replaces, and add up consecutive wheel turns.
@@ -340,10 +317,8 @@ fn apply(engine: &mut Engine, cmd: Cmd) {
     }
 }
 
-/// Convert the engine's RGBA frame (premultiplied, opaque: pages are painted on white) to 0RGB.
-fn copy_frame(engine: &Engine, frame: &Mutex<Frame>) {
-    let (w, h) = engine.frame_size();
-    let Some(rgba) = engine.last_frame() else { return };
+/// Convert RGBA pixels (premultiplied, opaque: pages are painted on white) to 0RGB for the window.
+pub fn copy_frame(w: u32, h: u32, rgba: &[u8], frame: &Mutex<Frame>) {
     let mut f = frame.lock().unwrap();
     f.width = w;
     f.height = h;
@@ -366,7 +341,8 @@ pub fn for_terminal(event: OutEvent) -> OutEvent {
     }
 }
 
-fn report(event: OutEvent, verbose: bool) {
+/// Print an event for a headless run: page text escaped once, here (`for_terminal`).
+pub fn report(event: OutEvent, verbose: bool) {
     match for_terminal(event) {
         OutEvent::Error { text } => eprintln!("error {text}"),
         OutEvent::Dialog { kind, text } => eprintln!("dialog {kind} {text}"),
@@ -376,32 +352,20 @@ fn report(event: OutEvent, verbose: bool) {
     }
 }
 
-/// Headless: screenshot, scroll timing and the agent text snapshot. A screenshot that could not
-/// be written ends the program with status 1 once the rest is done.
-fn finish(engine: &mut Engine, headless: &Headless) {
-    let mut failed = false;
-    if let Some(path) = &headless.screenshot {
+/// Headless, once the page settles: the screenshot (`shot` gets the engine after a fresh paint),
+/// scroll timing and the agent text snapshot (title, address, text).
+pub fn finish(engine: &mut Engine, run: &HeadlessRun, shot: impl FnOnce(&Engine)) -> (Option<ScrollStats>, Option<(String, String, String)>) {
+    if run.screenshot {
         host::request_redraw();
         engine.tick(clock::now());
         let _ = engine.take_frame();
-        let (w, h) = engine.frame_size();
-        // There is no frame when the engine stopped and the fixed page could not be shown.
-        match engine.last_frame().map(|rgba| write_png(path, w, h, rgba)) {
-            Some(Ok(())) => eprintln!("screenshot {}", path.display()),
-            Some(Err(e)) => {
-                eprintln!("error screenshot {e}");
-                failed = true;
-            }
-            None => {
-                eprintln!("error screenshot no frame, nothing was painted");
-                failed = true;
-            }
-        }
+        shot(engine);
     }
-    if headless.scroll > 0 {
+    let mut scroll = None;
+    if run.scroll > 0 {
         let (cx, cy) = (engine.css_width as f32 / 2.0, engine.css_height as f32 / 2.0);
         let mut times = vec![];
-        for _ in 0..headless.scroll {
+        for _ in 0..run.scroll {
             engine.wheel(cx, cy, 0.0, 120.0, 0, 0);
             engine.tick(clock::now());
             if engine.take_frame().is_some() {
@@ -409,23 +373,50 @@ fn finish(engine: &mut Engine, headless: &Headless) {
             }
         }
         let n = times.len();
-        let max = times.iter().cloned().fold(0.0, f64::max);
+        let max_ms = times.iter().cloned().fold(0.0, f64::max);
         times.sort_by(|a, b| a.total_cmp(b));
-        let p95 = times.get((n * 95 / 100).min(n.saturating_sub(1))).copied().unwrap_or(0.0);
+        let p95_ms = times.get((n * 95 / 100).min(n.saturating_sub(1))).copied().unwrap_or(0.0);
         let y = engine.snapshot(200)["scrollY"].as_f64().unwrap_or(0.0);
-        eprintln!("scroll frames {n} median {:.1} ms p95 {p95:.1} ms max {max:.1} ms, now at y={y:.0}", median(&mut times));
+        scroll = Some(ScrollStats { frames: n as u32, median_ms: median(&mut times), p95_ms, max_ms, y });
     }
-    if headless.dump_text {
+    let text = run.dump_text.then(|| {
         let snap = engine.snapshot(50_000);
-        let field = |name: &str, lines: bool| host::printable(snap[name].as_str().unwrap_or(""), lines).into_owned();
-        println!("{}", field("title", false));
-        println!("{}", field("url", false));
-        println!();
-        println!("{}", field("text", true));
+        let field = |k: &str| snap[k].as_str().unwrap_or("").to_string();
+        (field("title"), field("url"), field("text"))
+    });
+    (scroll, text)
+}
+
+/// Save the screenshot and say so. False when it could not be written or there was no frame
+/// (the engine stopped and the fixed page could not be shown).
+pub fn save_screenshot(path: &std::path::Path, frame: Option<(u32, u32, &[u8])>) -> bool {
+    match frame.map(|(w, h, rgba)| write_png(path, w, h, rgba)) {
+        Some(Ok(())) => {
+            eprintln!("screenshot {}", path.display());
+            true
+        }
+        Some(Err(e)) => {
+            eprintln!("error screenshot {e}");
+            false
+        }
+        None => {
+            eprintln!("error screenshot no frame, nothing was painted");
+            false
+        }
     }
-    if failed && !headless.hold {
-        std::process::exit(1);
-    }
+}
+
+pub fn print_scroll(s: &ScrollStats) {
+    eprintln!("scroll frames {} median {:.1} ms p95 {:.1} ms max {:.1} ms, now at y={:.0}", s.frames, s.median_ms, s.p95_ms, s.max_ms, s.y);
+}
+
+/// The text dump of a headless run, escaped once, here: the title and address on one line each,
+/// the page text keeping its line breaks.
+pub fn print_text(title: &str, url: &str, text: &str) {
+    println!("{}", host::printable(title, false));
+    println!("{}", host::printable(url, false));
+    println!();
+    println!("{}", host::printable(text, true));
 }
 
 pub fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
@@ -444,9 +435,140 @@ fn median(v: &mut [f64]) -> f64 {
     v[v.len() / 2]
 }
 
+/// The engine on a thread of this process, with the direct network client: macOS and other
+/// systems where the renderer sandbox does not exist yet. Linux builds it too, for its tests.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+mod in_process {
+    use super::*;
+    use evolve_browser::net::client::Client;
+    use evolve_browser::net::direct::Policy;
+    use std::future::{poll_fn, Future};
+    use std::pin::pin;
+    use std::rc::Rc;
+    use std::task::Poll;
+    use tokio::sync::mpsc::UnboundedReceiver;
+
+    pub fn run(opts: Options, rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, drive(opts, rx, ui));
+    }
+
+    async fn drive(opts: Options, mut rx: UnboundedReceiver<Cmd>, ui: Option<Ui>) {
+        let client = Rc::new(Client::direct(Policy::public(), None));
+        let notify = Rc::new(tokio::sync::Notify::new());
+        let n = notify.clone();
+        native::install(client.clone(), move || n.notify_one());
+        let mut engine = Engine::new(fonts(&[]), None);
+        start_engine(&mut engine, opts.javascript, opts.width, opts.height, opts.dpr);
+        if let Some(url) = &opts.url {
+            engine.navigate_typed(url);
+        }
+        let mut driver = Driver::new(opts.timeout_ms, opts.url.is_some());
+        loop {
+            while let Ok(cmd) = rx.try_recv() {
+                driver.push(cmd);
+            }
+            let step = driver.step(&mut engine);
+            if let (true, Some(ui)) = (step.blank, &ui) {
+                ui.frame.lock().unwrap().pixels.fill(0xffffff);
+                let _ = ui.proxy.send_event(UiEvent::Frame);
+            }
+            for event in step.events {
+                match &ui {
+                    Some(ui) => {
+                        let _ = ui.proxy.send_event(UiEvent::Engine(event));
+                    }
+                    None => report(event, opts.verbose),
+                }
+            }
+            client.cookies_changed.set(false);
+            if step.frame {
+                eprintln!("{}", frame_line(&engine));
+                if let (Some(ui), Some(rgba)) = (&ui, engine.last_frame()) {
+                    let (w, h) = engine.frame_size();
+                    copy_frame(w, h, rgba, &ui.frame);
+                    let _ = ui.proxy.send_event(UiEvent::Frame);
+                }
+            }
+            if let Some(settled) = step.settled {
+                eprintln!("{}", settled_line(&settled, client.log.borrow().len()));
+                if let Some(ui) = &ui {
+                    let _ = ui.proxy.send_event(UiEvent::Settled);
+                }
+                if let Some(headless) = &opts.headless {
+                    let mut saved = true;
+                    let (scroll, text) = finish(&mut engine, &headless.run(), |engine| {
+                        if let Some(path) = &headless.screenshot {
+                            let (w, h) = engine.frame_size();
+                            saved = save_screenshot(path, engine.last_frame().map(|rgba| (w, h, rgba)));
+                        }
+                    });
+                    if let Some(s) = &scroll {
+                        print_scroll(s);
+                    }
+                    if let Some((title, url, text)) = &text {
+                        print_text(title, url, text);
+                    }
+                    if !headless.hold {
+                        if !saved {
+                            std::process::exit(1);
+                        }
+                        return;
+                    }
+                }
+            }
+            match wait_for(&mut rx, &notify, step.wait_ms).await {
+                Ok(Some(cmd)) => driver.push(cmd),
+                Ok(None) => {}
+                Err(()) => return,
+            }
+        }
+    }
+
+    /// Sleep until a command arrives (returned), the engine wakes or `ms` pass. Err when the
+    /// window has gone.
+    async fn wait_for(rx: &mut UnboundedReceiver<Cmd>, notify: &tokio::sync::Notify, ms: f64) -> Result<Option<Cmd>, ()> {
+        let mut woken = pin!(notify.notified());
+        let mut timer = pin!(tokio::time::sleep(std::time::Duration::from_micros((ms * 1000.0) as u64)));
+        poll_fn(|cx| {
+            match rx.poll_recv(cx) {
+                Poll::Ready(Some(cmd)) => return Poll::Ready(Ok(Some(cmd))),
+                Poll::Ready(None) => return Poll::Ready(Err(())),
+                Poll::Pending => {}
+            }
+            if woken.as_mut().poll(cx).is_ready() || timer.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Ok(None));
+            }
+            Poll::Pending
+        })
+        .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evolve_browser::net::client::Client;
+    use evolve_browser::net::direct::Policy;
+    use std::rc::Rc;
+
+    /// Off Linux the engine runs in this process, unsandboxed; Linux builds keep that path
+    /// compiled, and this runs it headless on a page.
+    #[test]
+    fn the_in_process_engine_used_off_linux_still_paints_pages() {
+        let shot = std::env::temp_dir().join(format!("evolve-in-process-{}.png", std::process::id()));
+        let headless = Headless { dump_text: false, screenshot: Some(shot.clone()), scroll: 0, hold: false };
+        let url = "data:text/html,<body style=background:%23123456>x".to_string();
+        let opts = Options { url: Some(url), javascript: true, width: 64, height: 48, dpr: 1.0, timeout_ms: 10_000.0, verbose: false, headless: Some(headless), sandbox: false, probe: None };
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        spawn(opts, rx, None).join().unwrap();
+        let png = std::fs::read(&shot).unwrap();
+        let _ = std::fs::remove_file(&shot);
+        assert_eq!(&png[1..4], b"PNG");
+        let size = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        assert_eq!((size(16), size(20)), (64, 48));
+    }
 
     #[test]
     fn coalesces_pointer_moves_and_wheel_turns() {

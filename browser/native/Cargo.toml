@@ -19,3 +19,9 @@ parley = { version = "0.12", default-features = false, features = ["std"] }
 peniko = "0.6"
 kurbo = "0.13"
 png = "0.18"
+url = "2"
+
+# The renderer sandbox (no_new_privs, Landlock, seccomp, descriptor and resource limits) calls the
+# kernel directly. libc is already in the lock for tokio and winit.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

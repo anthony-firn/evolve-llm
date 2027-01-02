@@ -2097,11 +2097,13 @@ dependencies = [
  "anyrender_vello_cpu",
  "evolve-browser",
  "kurbo",
+ "libc",
  "parley",
  "peniko",
  "png",
  "softbuffer",
  "tokio",
+ "url",
  "winit",
 ]
 

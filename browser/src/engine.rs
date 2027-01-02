@@ -203,17 +203,7 @@ impl Engine {
         if input.is_empty() {
             return;
         }
-        let url = Url::parse(input)
-            .ok()
-            .filter(|u| matches!(u.scheme(), "http" | "https" | "data" | "about"))
-            .or_else(|| {
-                if input.contains(' ') || !input.contains('.') && !input.starts_with("localhost") {
-                    Url::parse_with_params("https://duckduckgo.com/html/", &[("q", input)]).ok()
-                } else {
-                    Url::parse(&format!("https://{input}")).ok()
-                }
-            });
-        match url {
+        match typed_url(input) {
             Some(url) => {
                 let mut req = FetchRequest::get(url, None, Mode::Navigate, "document");
                 req.typed = true;
@@ -1077,6 +1067,23 @@ impl Engine {
 }
 
 // ---------------------------------------------------------------------- scripts
+
+/// The address that text typed into the address bar stands for: a URL the browser loads as it is,
+/// a search for text with a space or without a dot, or else the text after `https://`. The native
+/// shell's broker uses the same rule to recognise the one navigation the person typed.
+pub fn typed_url(input: &str) -> Option<Url> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+    Url::parse(input).ok().filter(|u| matches!(u.scheme(), "http" | "https" | "data" | "about")).or_else(|| {
+        if input.contains(' ') || !input.contains('.') && !input.starts_with("localhost") {
+            Url::parse_with_params("https://duckduckgo.com/html/", &[("q", input)]).ok()
+        } else {
+            Url::parse(&format!("https://{input}")).ok()
+        }
+    })
+}
 
 fn collect_parser_scripts(page: &mut Page) {
     let ids: Vec<NodeId> = page.doc.query_selector_all("script").map(|v| v.to_vec()).unwrap_or_default();
