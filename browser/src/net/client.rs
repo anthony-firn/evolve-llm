@@ -1057,6 +1057,34 @@ mod tests {
     }
 
     #[test]
+    fn removed_replaced_and_cleared_cookies_free_their_room() {
+        // A 4 KB cookie replaced 100 times and 60 removed ones leave room for 60 more of the
+        // site's 256 KB, and clearing the jar leaves room for a full site again.
+        let client = Client::direct(Policy::public(), None);
+        let page = url("https://a.test/");
+        let value = "v".repeat(4000);
+        for _ in 0..100 {
+            client.store_cookies(&page, &set_cookie(&[&format!("r={value}")]));
+        }
+        for i in 0..60 {
+            client.store_cookies(&page, &set_cookie(&[&format!("d{i:02}={value}")]));
+        }
+        for i in 0..60 {
+            client.store_cookies(&page, &set_cookie(&[&format!("d{i:02}=; Max-Age=0")]));
+        }
+        for i in 0..60 {
+            client.store_cookies(&page, &set_cookie(&[&format!("n{i:02}={value}")]));
+        }
+        assert_eq!(count(&client), 61);
+        client.clear_cookies();
+        for i in 0..MAX_SITE_COOKIES {
+            client.store_cookies(&page, &set_cookie(&[&format!("k{i}=1")]));
+        }
+        assert_eq!(count(&client), MAX_SITE_COOKIES);
+        assert!(sent(&client, "https://a.test/").starts_with("k0=1; "));
+    }
+
+    #[test]
     fn a_host_with_a_trailing_dot_is_the_same_site() {
         let client = Client::direct(Policy::public(), None);
         for host in ["https://s00.com/", "https://s00.com./"] {
@@ -1319,6 +1347,50 @@ mod tests {
         assert_eq!(count(&client), 2);
         assert_eq!(sent(&client, "https://bank.co.ck/"), "");
         assert_eq!((sent(&client, "https://www.example.com/").as_str(), sent(&client, "https://[2001:db8::1]/").as_str()), ("t=1", "t=1"));
+    }
+
+    #[test]
+    fn a_script_cannot_create_an_httponly_cookie() {
+        let client = Client::direct(Policy::public(), None);
+        client.set_script_cookie(&url("https://a.test/"), "h=1; HttpOnly; Path=/");
+        assert_eq!((count(&client), sent(&client, "https://a.test/").as_str()), (0, ""));
+    }
+
+    #[test]
+    fn localhost_is_a_secure_page_for_cookies() {
+        let client = Client::direct(Policy::public(), None);
+        client.store_cookies(&url("http://localhost/"), &set_cookie(&["s=1; Secure; Path=/"]));
+        assert_eq!(sent(&client, "http://localhost/"), "s=1");
+    }
+
+    #[test]
+    fn the_httponly_and_secure_guards_hold_only_under_their_path_and_domain() {
+        // A path that only starts with the same letters is not under /app, and a host that only
+        // ends with the same letters is not under bank.test.
+        let client = Client::direct(Policy::public(), None);
+        client.store_cookies(&url("https://bank.test/app/"), &set_cookie(&["tok=1; Path=/app; HttpOnly", "sec=1; Path=/app; Secure"]));
+        client.set_script_cookie(&url("https://bank.test/apple"), "tok=2; Path=/apple");
+        client.set_script_cookie(&url("https://evilbank.test/"), "tok=3; Path=/app");
+        client.store_cookies(&url("http://bank.test/apple"), &set_cookie(&["sec=2; Path=/apple"]));
+        client.store_cookies(&url("http://evilbank.test/"), &set_cookie(&["sec=3; Path=/app"]));
+        assert_eq!(client.script_cookies(&url("https://bank.test/apple")), "tok=2; sec=2");
+        assert_eq!(client.script_cookies(&url("https://evilbank.test/app")), "tok=3; sec=3");
+    }
+
+    #[test]
+    fn a_cookie_its_site_has_no_room_for_pushes_nothing_out() {
+        // 65 HttpOnly cookies of 4 KB come close to the site's 256 KB. A large script cookie does
+        // not fit even without the site's one small script cookie, so it is refused and the small
+        // one stays.
+        let client = Client::direct(Policy::public(), None);
+        let page = url("https://a.test/");
+        let value = "v".repeat(4000);
+        for i in 0..65 {
+            client.store_cookies(&page, &set_cookie(&[&format!("h{i:02}={value}; HttpOnly")]));
+        }
+        client.set_script_cookie(&page, "s=1");
+        client.set_script_cookie(&page, &format!("big={value}"));
+        assert_eq!((client.script_cookies(&page).as_str(), count(&client)), ("s=1", 66));
     }
 
     #[test]
