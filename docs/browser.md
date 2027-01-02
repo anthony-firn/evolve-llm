@@ -329,13 +329,15 @@ together for each site (registrable domain) and 3000 cookies of 4 MB in all, and
 over 4096 bytes. To make room for a new cookie, a site over its cap loses its own least recently
 used cookies, those without Secure first. A full jar loses cookies of the site that holds the most,
 in the same order, counted by cookies or, when the jar is full by size, by size in steps of 4 KB.
-So a site with few cookies keeps them while other sites fill the jar. A cookie a script sets never
-pushes out an HttpOnly cookie of its own site, and a cookie from a page on plain HTTP never pushes
-out a Secure one of its own site. When nothing else of that site can go, the cookie is refused.
-Other sites filling the jar never make it refuse a cookie. In the worst case one renderer can make
-the broker hold under 2 GB. That is an estimate from the code, not a measurement. Readings of the
-code so far give about 1.5 to 1.9 GB, and most of it is 16 replies of 64 MB with their addresses,
-arriving from the network or waiting for the renderer. A renderer that sends
+So a site with few cookies keeps them while other sites fill the jar. Among the sites that hold the
+most, a cookie a script sets pushes out HttpOnly cookies last, and one from a page on plain HTTP
+pushes out Secure cookies last. A cookie a script sets never pushes out an HttpOnly cookie of its
+own site, and a cookie from a page on plain HTTP never pushes out a Secure one of its own site.
+When nothing else of that site can go, the cookie is refused. Other sites filling the jar never
+make it refuse a cookie. In the worst case one renderer can make the broker hold under 2 GB. That
+is an estimate from the code, not a measurement. Readings of the code so far give about 1.5 to 1.9
+GB, and most of it is 16 replies of 64 MB with their addresses, arriving from the network or
+waiting for the renderer. A renderer that sends
 what no honest one would, crashes, is stopped by the sandbox or goes past one of the limits that end
 it is ended and replaced by a new one with the stopped page, and the window keeps running. A
 renderer is replaced at most 3 times in a row: when a fourth ends with no page the person asked for
