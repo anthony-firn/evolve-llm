@@ -131,9 +131,9 @@ A deployment can preset the default route in `web/browser-config.json`
 
 ## Cookies, storage and security
 
-- Cookies follow browser rules: Secure, HttpOnly (hidden from page scripts), path and domain
-  matching with the public suffix list, and SameSite (Lax when unspecified), so a site cannot make
-  your logged-in requests to another site.
+- Cookies follow browser rules: Secure, HttpOnly (hidden from page scripts, which cannot replace
+  or expire them either), path and domain matching with the public suffix list, and SameSite (Lax
+  when unspecified), so a site cannot make your logged-in requests to another site.
 - `fetch()` and `XMLHttpRequest` enforce CORS (preflights included); cross-origin responses are
   readable only when the server allows it, and credentials need its explicit permission.
 - Cookies and `localStorage` are saved in this browser's IndexedDB, on this device only, and come
@@ -305,10 +305,17 @@ Stderr gets one line per repaint with its time (style, layout and painting) and 
 present. `--headless` loads a page without a window; `--dump-text` then prints the agent text
 snapshot (`src/agent.rs`), `--screenshot` saves the engine's frame as PNG (exit status 1 when it has none) and `--no-js` runs
 pages without JavaScript. `browser/native/measure.py` compares memory with Firefox; the results
-are in `browser/native/MEMORY.md`. Page text on stderr or in the `--dump-text` output (console
-messages, dialogs, errors, the title) shows control characters, bidi controls and line separators
-as escapes such as `\x1b` or `\n`, so a page cannot send the terminal commands or print lines that
-look like the program's own.
+are in `browser/native/MEMORY.md`.
+
+Page text the program prints (console messages, dialogs, errors and panic messages on stderr,
+and the title, address and text of `--dump-text` on stdout) shows control characters, format
+characters such as bidi controls and zero-width spaces, line separators, invisible fillers and
+backslashes as escapes such as `\x1b`, `\u{200b}` or `\\`, so a page cannot send the terminal
+commands. Each console message, dialog and error keeps at most its first 2000 bytes of text and
+stays on one line of stderr. The text of `--dump-text` keeps its line breaks, so a page can put lines on stdout that
+look like the program's output, a `settled` line for example. Tools must not parse the dump as
+log lines. Its first line is the title, the second the address and the third is empty. Everything
+after that is page text.
 
 ## Limits
 

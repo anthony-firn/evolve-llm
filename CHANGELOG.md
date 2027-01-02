@@ -28,13 +28,27 @@ Engine changes the web panel shares:
   Before, a page could put line breaks into the method and add headers or a second request of its
   own, and names such as `Transfer-Encoding ` with a trailing space or `Host` with a tab got past
   the forbidden header list. A method override header that names a forbidden method is dropped.
+- A GET or HEAD request with a body is refused by the engine itself, so a page that replaces
+  `String.prototype.toUpperCase` can no longer send one. Forbidden request headers are dropped
+  without an error, so two `Set-Cookie` headers no longer make `fetch()` throw. A `Blob` type with
+  a line break in it is emptied, so `sendBeacon()` sends such a blob without a Content-Type
+  instead of throwing.
+- A cookie whose text holds a control character, NUL included, is ignored, whether a page sets it
+  or a server does. One such cookie made the engine leave out every cookie for its site.
+- `document.cookie` can no longer replace or expire a cookie the site set as HttpOnly.
+- Dialog and error text is cut at 2000 bytes, as console messages already were, and so are the
+  console errors the engine writes itself, such as uncaught exceptions. Text a page copies stays
+  whole.
 
 The native program on Linux and macOS:
 
-- Console messages, dialogs and errors a page prints to the terminal, and the title and text of
-  `--dump-text`, show control characters, bidi controls and line separators as escapes such as
-  `\x1b`. A page could send the terminal that started the browser escape sequences, for example
-  one some terminals take as a clipboard write, and print lines that read as the program's own.
+- Console messages, dialogs and errors a page prints to the terminal, panic messages, and the
+  title, address and text of `--dump-text` show control characters, format characters such as
+  bidi controls and zero-width spaces, line separators, invisible fillers and backslashes as
+  escapes such as `\x1b` or `\\`. A page could send the terminal that started the browser escape
+  sequences, for example one some terminals take as a clipboard write. Each console message,
+  dialog and error stays on one line. The text of `--dump-text` keeps its line breaks, so tools
+  must not read the dump as log lines.
 
 Native window only, on macOS (the web panel gets none of these):
 
