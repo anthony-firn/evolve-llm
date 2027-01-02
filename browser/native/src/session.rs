@@ -353,10 +353,11 @@ fn copy_frame(engine: &Engine, frame: &Mutex<Frame>) {
     }
 }
 
-/// The event with the page text that gets printed escaped for the terminal (`host::printable`).
-/// Other events, and the window's uses of them, are left as they are.
+/// The event with the page text that gets printed escaped for the terminal (`host::printable`)
+/// and cut to `host::TEXT_LIMIT` bytes (the engine leaves clipboard text whole). Other events,
+/// and the window's uses of them, are left as they are.
 pub fn for_terminal(event: OutEvent) -> OutEvent {
-    let p = |s: String| host::printable(&s, false).into_owned();
+    let p = |s: String| host::printable(&host::clip(s), false).into_owned();
     match event {
         OutEvent::Error { text } => OutEvent::Error { text: p(text) },
         OutEvent::Dialog { kind, text } => OutEvent::Dialog { kind: p(kind), text: p(text) },

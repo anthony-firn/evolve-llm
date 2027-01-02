@@ -5,6 +5,7 @@ use evolve_browser::host::printable;
 use evolve_browser::testing::Harness;
 
 fn main() {
+    evolve_browser::host::set_panic_hook();
     let args: Vec<String> = std::env::args().collect();
     let (base, dir, out) = (&args[1], std::path::Path::new(&args[2]), &args[3]);
     let w: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1024);

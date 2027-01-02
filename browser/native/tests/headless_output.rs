@@ -13,8 +13,9 @@ fn page_text_is_printed_escaped() {
         console.error('clip ' + esc + ']52;c;aGk=' + bel + ' csi ' + c(0x9b) + '2J rlo ' + c(0x202e) + 'gpj.exe' + c(10) + 'settled 0.0 s forged'); \
         alert('osc ' + esc + ']0;owned' + bel + c(13) + 'dialog alert forged'); \
         navigator.clipboard.writeText('paste ' + esc + '[201~'); \
+        console.error('fake ' + c(92) + 'x1b[31m zw' + c(0x200b) + 'j tag' + String.fromCodePoint(0xe0041) + ' filler' + c(0x3164)); \
         document.title = 'title ' + esc + '[2J'; \
-        document.body.textContent = 'body ' + esc + '[31mred';";
+        document.body.textContent = 'body ' + esc + '[31mred ' + c(92) + 'x1b';";
     let url = format!("data:text/html,<body><script>{script}</script>");
     let out = Command::new(env!("CARGO_BIN_EXE_evolve-browser-native"))
         .args(["--headless", "--dump-text", "--timeout", "15", &url])
@@ -22,14 +23,17 @@ fn page_text_is_printed_escaped() {
         .expect("run evolve-browser-native");
     let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     for (name, text) in [("stdout", &stdout), ("stderr", &stderr)] {
-        let bad: Vec<char> = text.chars().filter(|&c| matches!(c, '\0'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{202e}')).collect();
+        let bad: Vec<char> = text.chars().filter(|&c| matches!(c, '\0'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{200b}' | '\u{202e}' | '\u{3164}' | '\u{e0000}'..='\u{e007f}')).collect();
         assert!(bad.is_empty(), "{name} has {bad:?}:\n{text}");
     }
     // The text still shows, escaped, and each page message stays on one line.
     assert!(stderr.contains(r"console error clip \x1b]52;c;aGk=\x07 csi \x9b2J rlo \u{202e}gpj.exe\nsettled 0.0 s forged"), "{stderr}");
     assert!(stderr.contains(r"dialog alert osc \x1b]0;owned\x07\rdialog alert forged"), "{stderr}");
     assert!(stderr.contains(r"dialog clipboard paste \x1b[201~"), "{stderr}");
+    // A backslash from the page is doubled, so it cannot pass for one of these escapes, and
+    // characters that show as nothing are escaped too.
+    assert!(stderr.contains(r"console error fake \\x1b[31m zw\u{200b}j tag\u{e0041} filler\u{3164}"), "{stderr}");
     assert!(!stderr.lines().any(|l| l.starts_with("settled 0.0 s forged")), "{stderr}");
     assert_eq!(stdout.lines().next(), Some(r"title \x1b[2J"), "{stdout}");
-    assert!(stdout.contains(r"body \x1b[31mred"), "{stdout}");
+    assert!(stdout.contains(r"body \x1b[31mred \\x1b"), "{stdout}");
 }

@@ -55,16 +55,48 @@ pub enum OutEvent {
     Network { route: String, state: String, detail: String },
 }
 
-/// Page text made safe to print to a terminal or a log. Control characters (C0, DEL and C1),
-/// bidi controls and line separators become escapes such as `\x1b`, `\n` or `\u{202e}`, so a page
-/// cannot send the terminal commands, show text in another order than it is, or start a line
-/// that reads as the program's own. Tabs stay, and with `lines` newlines too (a text dump).
+/// Characters besides C0 and C1 controls that `printable` escapes, as inclusive ranges: every
+/// format character (general category Cf, the same in Unicode 15 and 17), such as bidi controls,
+/// zero-width spaces and the tag characters that can hide text, the line and paragraph
+/// separators, and the Hangul fillers that show as nothing.
+const INVISIBLE: &[(char, char)] = &[
+    ('\u{ad}', '\u{ad}'),
+    ('\u{600}', '\u{605}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{6dd}', '\u{6dd}'),
+    ('\u{70f}', '\u{70f}'),
+    ('\u{890}', '\u{891}'),
+    ('\u{8e2}', '\u{8e2}'),
+    ('\u{115f}', '\u{1160}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{2028}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{3164}', '\u{3164}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{ffa0}', '\u{ffa0}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0000}', '\u{e007f}'),
+];
+
+/// Page text made safe to print to a terminal or a log. Control characters (C0, DEL and C1), the
+/// characters in `INVISIBLE` and backslashes become escapes such as `\x1b`, `\n`, `\u{202e}` or
+/// `\\`, so a page cannot send the terminal commands, show text in another order than it is,
+/// hide text, write something that reads as one of these escapes, or start a line that reads as
+/// the program's own. Tabs stay, and with `lines` newlines too (a text dump).
 pub fn printable(text: &str, lines: bool) -> std::borrow::Cow<'_, str> {
     let escaped = |c: char| match c {
         '\t' => false,
         '\n' => !lines,
-        '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => true,
-        _ => false,
+        '\\' | '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' => true,
+        ' '..='~' => false,
+        c => INVISIBLE.iter().any(|&(first, last)| (first..=last).contains(&c)),
     };
     if !text.chars().any(escaped) {
         return text.into();
@@ -73,6 +105,7 @@ pub fn printable(text: &str, lines: bool) -> std::borrow::Cow<'_, str> {
     for c in text.chars() {
         match c {
             c if !escaped(c) => out.push(c),
+            '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             c if c <= '\u{ff}' => out.push_str(&format!("\\x{:02x}", c as u32)),
@@ -80,6 +113,37 @@ pub fn printable(text: &str, lines: bool) -> std::borrow::Cow<'_, str> {
         }
     }
     out.into()
+}
+
+/// Print each panic on one line with its message escaped by `printable` and where it happened
+/// (then a backtrace when RUST_BACKTRACE asks for one). A panic inside the engine can carry page
+/// text (a Boa or Blitz bug on some page), which must not reach the terminal raw. Panics caught
+/// with `catch_unwind` are still caught.
+pub fn set_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info.payload();
+        let message = payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str)).unwrap_or("Box<dyn Any>");
+        let place = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
+        let thread = std::thread::current();
+        let name = printable(thread.name().unwrap_or("<unnamed>"), false).into_owned();
+        eprintln!("thread '{name}' panicked at {}: {}", printable(&place, false), printable(message, false));
+        let backtrace = std::backtrace::Backtrace::capture();
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            eprintln!("{backtrace}");
+        }
+    }));
+}
+
+/// The most bytes of text one console message, dialog or error carries.
+pub const TEXT_LIMIT: usize = 2000;
+
+/// `text` cut to `TEXT_LIMIT` bytes on a character boundary, with "…" added when it was cut.
+pub fn clip(mut text: String) -> String {
+    if text.len() > TEXT_LIMIT {
+        text.truncate(text.floor_char_boundary(TEXT_LIMIT));
+        text.push('…');
+    }
+    text
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -125,7 +189,16 @@ pub fn push_task(task: Task) {
     wake();
 }
 
+/// Queue an event for the host. Console messages, dialogs and errors are cut with `clip`: a page
+/// can make them as long as it likes. Clipboard text is what the page copied, not a message, and
+/// the web panel puts all of it on the clipboard.
 pub fn emit(event: OutEvent) {
+    let event = match event {
+        OutEvent::Console { level, text } => OutEvent::Console { level, text: clip(text) },
+        OutEvent::Error { text } => OutEvent::Error { text: clip(text) },
+        OutEvent::Dialog { kind, text } if kind != "clipboard" => OutEvent::Dialog { kind, text: clip(text) },
+        other => other,
+    };
     OUT.with(|o| o.borrow_mut().push(event));
     wake();
 }
@@ -229,7 +302,7 @@ impl ShellProvider for PageShell {
 
 #[cfg(test)]
 mod tests {
-    use super::printable;
+    use super::{emit, printable, OutEvent, OUT};
 
     #[test]
     fn printable_escapes_what_a_terminal_would_act_on() {
@@ -238,5 +311,72 @@ mod tests {
         assert_eq!(printable("one\r\ntwo\u{2028}three", false), r"one\r\ntwo\u{2028}three");
         assert_eq!(printable("one\r\ntwo", true), "one\\r\ntwo");
         assert_eq!(printable("\u{202e}exe.txt\u{2066}\u{200f}\u{61c}", true), r"\u{202e}exe.txt\u{2066}\u{200f}\u{61c}");
+    }
+
+    #[test]
+    fn printable_escapes_backslashes_and_every_invisible_character() {
+        // A backslash from the page cannot pass for an escape the program wrote.
+        assert_eq!(printable(r"C:\x1b\n", false), r"C:\\x1b\\n");
+        assert_eq!(printable("a\\\nb", true), "a\\\\\nb");
+        // Format characters (Cf), separators and fillers that show as nothing, with the tag
+        // characters that can hide text from a person reading it.
+        let hidden = "\u{ad}\u{600}\u{61c}\u{6dd}\u{70f}\u{890}\u{8e2}\u{115f}\u{1160}\u{180e}\u{200b}\u{200d}\u{2029}\u{2060}\u{2064}\u{206f}\u{3164}\u{feff}\u{ffa0}\u{fff9}\u{fffb}\u{110bd}\u{110cd}\u{13430}\u{1343f}\u{1bca0}\u{1d173}\u{1d17a}\u{e0000}\u{e0041}\u{e007f}";
+        let out = printable(hidden, true);
+        assert!(out.chars().all(|c| c.is_ascii_graphic()), "{out}");
+        assert_eq!(out.matches('\\').count(), hidden.chars().count(), "{out}");
+        assert!(out.starts_with(r"\xad\u{600}") && out.ends_with(r"\u{e0041}\u{e007f}"), "{out}");
+        // Visible neighbours and other scripts stay as they are.
+        assert!(matches!(printable("\u{ac}\u{ae}\u{606}\u{2070}\u{fffc} 한국어 עברית", false), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn dialog_and_error_text_is_cut_like_console_text() {
+        let long = "\u{20ac}".repeat(1000); // 3000 bytes, and byte 2000 is inside a character
+        emit(OutEvent::Dialog { kind: "alert".into(), text: long.clone() });
+        emit(OutEvent::Error { text: long.clone() });
+        emit(OutEvent::Console { level: "error".into(), text: format!("Uncaught {long}") });
+        emit(OutEvent::Dialog { kind: "clipboard".into(), text: long.clone() });
+        let events = OUT.with(|o| o.borrow_mut().drain(..).collect::<Vec<_>>());
+        let texts: Vec<&str> = events
+            .iter()
+            .map(|e| match e {
+                OutEvent::Dialog { text, .. } | OutEvent::Error { text } | OutEvent::Console { text, .. } => text.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(texts[0], format!("{}\u{2026}", "\u{20ac}".repeat(666)));
+        assert_eq!(texts[1], texts[0]);
+        assert!(texts[2].len() <= 2000 + '\u{2026}'.len_utf8() && texts[2].ends_with('\u{2026}'), "{}", texts[2].len());
+        // What a page copies is not a message: the web panel puts all of it on the clipboard.
+        assert_eq!(texts[3], long);
+    }
+
+    #[test]
+    fn panics_print_escaped_on_one_line() {
+        // The hook is for the whole process, so a second run of this test binary installs it.
+        const CHILD: &str = "EVOLVE_BROWSER_PANIC_HOOK_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            super::set_panic_hook();
+            let text = "owned \u{1b}[2J\r\nsettled 0.0 s forged";
+            assert!(std::panic::catch_unwind(|| panic!("page text \u{1b}]0;owned\u{7}\nsettled 0.0 s forged \\x1b")).is_err());
+            assert!(std::panic::catch_unwind(|| panic!("{text}")).is_err());
+            println!("recovered");
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["host::tests::panics_print_escaped_on_one_line", "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .env_remove("RUST_BACKTRACE")
+            .env_remove("RUST_LIB_BACKTRACE")
+            .output()
+            .unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && stdout.contains("recovered"), "{stdout}{stderr}");
+        assert!(!stderr.contains(['\u{1b}', '\u{7}', '\r']), "{stderr:?}");
+        assert!(!stderr.lines().any(|l| l.starts_with("settled")), "{stderr:?}");
+        let lines: Vec<&str> = stderr.lines().filter(|l| l.contains("panicked")).collect();
+        assert_eq!(lines.len(), 2, "{stderr:?}");
+        assert!(lines[0].contains(r"page text \x1b]0;owned\x07\nsettled 0.0 s forged \\x1b") && lines[0].contains("host.rs:"), "{stderr:?}");
+        assert!(lines[1].contains(r"owned \x1b[2J\r\nsettled 0.0 s forged"), "{stderr:?}");
     }
 }

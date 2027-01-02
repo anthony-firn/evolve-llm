@@ -999,15 +999,8 @@ fn storage(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue
 
 fn log(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let level = arg_str(args, 0, ctx)?;
-    let mut text = arg_str(args, 1, ctx)?;
-    if text.len() > 2000 {
-        let mut cut = 2000;
-        while !text.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        text.truncate(cut);
-        text.push('…');
-    }
+    // host::emit cuts the text to host::TEXT_LIMIT bytes.
+    let text = arg_str(args, 1, ctx)?;
     let allowed = with_host(|_, state| {
         if state.console_budget == 0 {
             return false;

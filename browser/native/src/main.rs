@@ -25,6 +25,8 @@ const HELP: &str = "evolve-browser-native [options] [URL]
 Stderr gets one line per repaint (frame time), one per window present and a settled line.";
 
 fn main() {
+    // Panic messages can carry page text: print them escaped, like the page's own messages.
+    evolve_browser::host::set_panic_hook();
     let mut args = std::env::args().skip(1);
     let mut opts = Options { url: None, javascript: true, width: 1280, height: 800, dpr: 1.0, timeout_ms: 30_000.0, verbose: false, headless: None };
     let mut headless = false;
