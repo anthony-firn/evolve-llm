@@ -338,6 +338,9 @@ impl Client {
     }
 
     pub fn set_script_cookie(&self, url: &Url, value: &str) {
+        if !cookie_string_allowed(value) {
+            return;
+        }
         let Ok(raw) = cookie::Cookie::parse(value.to_string()) else { return };
         if raw.http_only() == Some(true) {
             return;
@@ -353,6 +356,8 @@ impl Client {
             .matches(url)
             .into_iter()
             .filter(|c| policy::cookie_allowed(c.same_site(), initiator, url, ctx))
+            // A jar saved before such cookies were refused may still hold one.
+            .filter(|c| cookie_string_allowed(c.name()) && cookie_string_allowed(c.value()))
             .map(|c| format!("{}={}", c.name(), c.value()))
             .collect();
         (!pairs.is_empty()).then(|| pairs.join("; "))
@@ -360,7 +365,7 @@ impl Client {
 
     fn store_cookies(&self, url: &Url, head: &ResponseHead) {
         let mut jar = self.jar.borrow_mut();
-        for value in head.all("set-cookie") {
+        for value in head.all("set-cookie").filter(|v| cookie_string_allowed(v)) {
             if jar.parse(value, url).is_ok() {
                 self.cookies_changed.set(true);
             }
@@ -831,9 +836,35 @@ pub async fn with_timeout<T>(fut: impl Future<Output = T>, ms: i32) -> Option<T>
 #[allow(dead_code)]
 fn _assert_rc(_: Rc<Client>) {}
 
+/// RFC 6265bis ignores a cookie string with a control character other than tab, NUL included.
+/// Stored, one such cookie would make every Cookie header for its site invalid, and the request
+/// writer would leave out all of the site's cookies.
+fn cookie_string_allowed(s: &str) -> bool {
+    !s.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+}
+
 /// HTTPS-only for one hop of `req`. Only the person's own request counts as typed, not where it
 /// redirects.
 fn https_only_hop(req: &FetchRequest, url: &mut Url, hop: usize, exceptions: &mut HashSet<String>) -> Result<(), String> {
     let top_level = req.mode == Mode::Navigate && req.dest == "document";
     policy::https_only(url, hop == 0 && req.typed, top_level, req.initiator.as_ref(), exceptions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cookie_string_with_a_control_character_is_ignored_whole() {
+        let client = Client::direct(Policy::public(), None);
+        let url = Url::parse("https://a.test/").unwrap();
+        let set_cookie = ["a=1", "z=x\0y", "q=\u{7f}", "n\u{1}=1"];
+        let head = ResponseHead { status: 200, reason: "OK".into(), headers: set_cookie.iter().map(|v| ("Set-Cookie".to_string(), v.to_string())).collect() };
+        client.store_cookies(&url, &head);
+        client.set_script_cookie(&url, "s=1\0");
+        client.set_script_cookie(&url, "b=2");
+        let mut got: Vec<String> = client.script_cookies(&url).split("; ").map(String::from).collect();
+        got.sort();
+        assert_eq!(got, ["a=1", "b=2"]);
+    }
 }

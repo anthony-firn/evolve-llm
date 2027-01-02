@@ -443,3 +443,38 @@ fn the_client_refuses_a_method_that_would_break_the_request_line() {
     assert!(result.is_err(), "{:?}", server.heads.lock().unwrap());
     assert_eq!(server.connections.load(Ordering::SeqCst), 0);
 }
+
+/// The cookies a request head carries, sorted (the jar has no fixed order).
+fn cookie_pairs(head: &str) -> Vec<&str> {
+    let mut pairs: Vec<&str> = head.lines().find_map(|l| l.strip_prefix("Cookie: ")).map(|c| c.split("; ").collect()).unwrap_or_default();
+    pairs.sort();
+    pairs
+}
+
+#[test]
+fn a_cookie_with_a_control_character_is_refused_and_the_others_still_go_out() {
+    // Once stored, a cookie holding NUL made the whole Cookie header invalid, and the request
+    // writer left it out, so the site got none of its cookies.
+    static PAGES: Pages = &[(
+        "/",
+        "text/html",
+        "<!doctype html><title>wait</title><script>(async () => { \
+         const c = String.fromCharCode; \
+         document.cookie = 'a=1; path=/'; \
+         document.cookie = 'z=x' + c(0) + 'y; path=/'; \
+         document.cookie = 'q=' + c(127) + '; path=/'; \
+         document.cookie = 'b=2; path=/'; \
+         await fetch('/after'); document.title = 'done ' + document.cookie.split('; ').sort().join(' ') })()</script>",
+    )];
+    let server = serve(true, PAGES);
+    run(async {
+        let client = client(Policy::allow_private_for_tests());
+        let (mut engine, notify) = engine(&client);
+        engine.navigate_typed(&format!("https://localhost:{}/", server.port));
+        settle(&mut engine, &notify, |e| e.snapshot(100)["title"].as_str().is_some_and(|t| t.starts_with("done"))).await;
+        let heads = server.heads.lock().unwrap();
+        let after = heads.iter().find(|h| h.starts_with("GET /after ")).expect("the page's request");
+        assert_eq!(cookie_pairs(after), ["a=1", "b=2"], "{after:?}");
+        assert_eq!(engine.snapshot(100)["title"].as_str(), Some("done a=1 b=2"));
+    });
+}
