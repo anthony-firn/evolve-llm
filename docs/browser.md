@@ -361,7 +361,9 @@ loading from so many sites whose servers set cookies that none of them holds mor
 About 3000 sites that each set one cookie, or about 1000 that each set one of 4 KB, reach a site
 that holds a single small cookie, and fewer reach a site that holds more. Each name under a suffix
 on the public suffix list, such as a hosting service's, is a site of its own, so a determined page
-can do this. The renderer stays for the window's later pages, typed addresses included, so a page
+can do this. A page that takes over its renderer can do the same without any server, by setting
+cookies for about 3000 hosts of different sites itself. That way it can push out every cookie of
+another site except one HttpOnly cookie, if that site has one. The renderer stays for the window's later pages, typed addresses included, so a page
 that takes it over sees and controls every page opened in that window after it, until that
 renderer ends. It can use as much CPU and memory in its own process as your user may, since no
 limit is set on it yet, and make the broker hold the memory above for as long as it runs. Nothing
